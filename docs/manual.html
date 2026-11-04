@@ -157,7 +157,7 @@
 <ol>
   <li><strong>ファイル → 開く</strong>（Ctrl+O）で対象データ（<code>savedata.json</code> または <code>world_data.json</code>）を選びます。
     JSON ファイルをウィンドウへドラッグ＆ドロップしても開けます。2回目以降は<strong>ファイル → 最近開いたファイル</strong>からも選べます。<span class="badge">v9.2</span></li>
-  <li>上部のタブ（プレイヤー／ワールド／ゲーム変数）を切り替えて編集します。</li>
+  <li>上部のタブ（プレイヤー／ワールド／ゲーム変数／MOD）を切り替えて編集します。MOD タブは ModLoader と連携したときに使います（<a href="#modtab">詳細</a>）。</li>
   <li>入力欄の値は<strong>フォーカスが外れた時点</strong>（別の欄をクリック等）で反映されます。</li>
   <li><strong>ファイル → 上書き保存</strong>（Ctrl+S）で書き戻します。保存結果は下部のステータスバーに表示されます。</li>
 </ol>
@@ -764,6 +764,7 @@
   <tr><td>セーブデータ</td><td><code>%LocalAppData%\Darmabeko\Instantale\saves\{ワールド名}\savedata.json</code></td></tr>
   <tr><td>ワールドデータ</td><td><code>worlds\{ワールド名}\world_data.json</code></td></tr>
   <tr><td>キャラクター画像</td><td><code>worlds\{ワールド名}\characters\{キャラ名}\*.png</code></td></tr>
+  <tr><td>ModLoader の記録 <span class="badge">v11</span></td><td><code>{ModLoader のフォルダ}\state\{MOD}\{ワールド名}×{主人公名}.json</code>（<a href="#modtab">MOD タブ</a>・<a href="#modloader">装備欄</a>で編集したものは上書き保存のときにここへ書きます。<strong>自動バックアップの対象外</strong>です。大きく直す前に <code>state</code> フォルダをコピーしておいてください）</td></tr>
   <tr><td>キャラクタープリセット <span class="badge">v10</span></td><td><code>%LocalAppData%\Darmabeko\Instantale\characters\{名前}\</code>（<a href="#player2preset">プレイヤーをプリセット化</a>の出力先）</td></tr>
 </table>
 <div class="note">
