@@ -111,7 +111,7 @@
 <div class="wrap">
 
 <header class="title">
-  <h1>Instantale Save Editor 説明書 <span class="badge">v10.7</span></h1>
+  <h1>Instantale Save Editor 説明書 <span class="badge">v11</span></h1>
   <div class="sub">ゲーム Instantale のセーブデータ／ワールドデータ編集ツール（非公式）</div>
 </header>
 
@@ -130,7 +130,7 @@
     <li><a href="#player">プレイヤータブ</a></li>
     <li><a href="#world">ワールドタブ</a></li>
     <li><a href="#variables">ゲーム変数タブ</a></li>
-    <li><a href="#modtab">MOD タブ <span class="badge">v10.7</span></a></li>
+    <li><a href="#modtab">MOD タブ <span class="badge">v11</span></a></li>
     <li><a href="#lifelog">生涯ログの編集</a></li>
     <li><a href="#relationship">好感度の編集</a></li>
     <li><a href="#areahistory">エリア履歴の編集</a></li>
@@ -207,7 +207,7 @@
   <tr><td>バックアップ...</td><td>上書き保存時の自動バックアップの ON/OFF・保存先・世代の自動削除を設定します。<a href="#settings">詳細</a>。</td></tr>
   <tr><td>言語...</td><td>UI の表示言語（日本語／英語／簡体字中国語／ロシア語など）を切り替えます。<a href="#settings">詳細</a>。</td></tr>
   <tr><td>その他...</td><td>ウィンドウサイズの記憶／固定などを設定します。<a href="#settings">詳細</a>。</td></tr>
-  <tr><td>ModLoader連携... <span class="badge">v10.7</span></td><td>InstantaleModLoader のフォルダを指定し、装備枠追加 MOD の装備欄と装備画像追加 MOD の絵をインベントリに表示します。<a href="#modloader">詳細</a>。</td></tr>
+  <tr><td>ModLoader連携... <span class="badge">v11</span></td><td>InstantaleModLoader のフォルダを指定し、装備枠追加 MOD の装備欄と装備画像追加 MOD の絵をインベントリに表示します。<a href="#modloader">詳細</a>。</td></tr>
 </table>
 <div class="note">
   メニューバー右端には、現在の自動バックアップが ON か OFF かが常に表示されます。
@@ -293,7 +293,7 @@
   <li>画面のパーティ欄は 3 枠のため、仲間が 4 人以上いると 4 人目以降は表示されません（会話と戦闘には加わります）。 <span class="badge">v10.6</span></li>
 </ul>
 
-<h2 id="modtab">6. MOD タブ <span class="badge">v10.7</span></h2>
+<h2 id="modtab">6. MOD タブ <span class="badge">v11</span></h2>
 <p>
   InstantaleModLoader の MOD が、セーブの外（ModLoader の <code>state</code> フォルダ）に持っている記録を一覧で表示し、編集します。
   記録は周回（ワールド×主人公）ごとなので、開いているセーブの主人公の分だけを表示します。
@@ -392,7 +392,7 @@
 <div class="note">
   アイテム画像は設定の「ゲーム導入先」（<a href="#settings">設定</a>）を基準に各アイテムの <code>image_src</code> から解決します。未設定や画像が見つからない場合はグリッド上に「画像パスが未設定」と警告が出ます（編集は可能）。格子の列数・行数も同じ設定で変更できます。
 
-  アイテム編集の画像欄の「参照...」で開く<strong>画像の選択画面</strong>では、選んだ画像が右側に大きく表示されます（ドット絵をぼかさず整数倍で拡大。ファイル名・大きさ・置き場（ゲーム／MOD）も表示）。<span class="badge">v10.7</span>
+  アイテム編集の画像欄の「参照...」で開く<strong>画像の選択画面</strong>では、選んだ画像が右側に大きく表示されます（ドット絵をぼかさず整数倍で拡大。ファイル名・大きさ・置き場（ゲーム／MOD）も表示）。<span class="badge">v11</span>
 </div>
 <div class="note">
   グリッド画面の「エクスポート」「インポート」でアイテムを zip として持ち出し／取り込みできます。プレイヤーのインベントリではツール内の倉庫にも一時保管できます（<a href="#itemio">詳細</a>）。<span class="badge">v9</span>
@@ -404,7 +404,7 @@
   すでに使われている番号は、カウンタがデータとずれていても飛ばして採番します。
 </div>
 <div class="note" id="modloader">
-  <strong>ModLoader との連携（装備欄・装備画像）</strong> <span class="badge">v10.7</span><br>
+  <strong>ModLoader との連携（装備欄・装備画像）</strong> <span class="badge">v11</span><br>
   <strong>設定 → ModLoader連携</strong> で InstantaleModLoader のフォルダ（<code>runtime</code> と <code>state</code> がある場所）を指定すると、次の 2 つの MOD の内容をインベントリに表示します。
   <ul>
     <li><strong>装備枠追加 MOD</strong>（<code>333_equipment_slots</code>）: インベントリの左に「装備欄（MOD）」が出て、装備中の品が頭・胴・左右の手・腕・脚・装飾・自由の部位に表示されます（主人公と、装備欄を持つ仲間の NPC）。
@@ -736,7 +736,7 @@
   「ゲーム導入先」は、インベントリのアイテム画像（<code>image_src</code>）を解決する基準フォルダです。Instantale をインストールしたフォルダを指定するとグリッドに画像が表示されます（未設定でも編集は可）。「インベントリの列数・行数」で<a href="#inventory">格子の大きさ</a>も指定できます。
 </p>
 
-<h3>ModLoader連携 <span class="badge">v10.7</span></h3>
+<h3>ModLoader連携 <span class="badge">v11</span></h3>
 <p>
   <strong>設定 → ModLoader連携</strong> で InstantaleModLoader のフォルダを指定します（<code>runtime</code> や <code>runtime\mods</code> を選んでもかまいません）。
   入力すると、装備枠追加 MOD・装備画像追加 MOD が見つかったかが表示されます。空欄にすると連携しません。
