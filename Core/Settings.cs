@@ -224,7 +224,7 @@ namespace InstantaleSaveEditor
         private readonly string _originalLang;   // キャンセル時に言語プレビューを元へ戻すため保持
 
         private readonly CheckBox _autoBackup = new() { AutoSize = true };
-        private readonly TextBox _baseFolder = new() { Width = 320 };
+        private readonly TextBox _baseFolder = new() { Width = 300 };
         private readonly CheckBox _autoDelete = new() { AutoSize = true };
         private readonly NumericUpDown _retention = new() { Minimum = 1, Maximum = 9999, Width = 80 };
 
@@ -238,7 +238,7 @@ namespace InstantaleSaveEditor
         private readonly CheckBox _npcPerWorld = new() { AutoSize = true };
 
         private readonly ComboBox _lang = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
-        private readonly ComboBox _sizeMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+        private readonly ComboBox _sizeMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280 };
         private readonly NumericUpDown _fixedW = new() { Minimum = 400, Maximum = 10000, Width = 80 };
         private readonly NumericUpDown _fixedH = new() { Minimum = 300, Maximum = 10000, Width = 80 };
         private readonly CheckBox _rememberPos = new() { AutoSize = true };
@@ -279,10 +279,10 @@ namespace InstantaleSaveEditor
             BuildModLoaderGroup();
             switch (_section)
             {
-                case SettingsSection.ModLoader: root.Controls.Add(_grpModLoader); Width = 460; Height = 250; break;
-                case SettingsSection.Backup: root.Controls.Add(_grpBackup); Width = 460; Height = 286; break;
+                case SettingsSection.ModLoader: root.Controls.Add(_grpModLoader); Width = 600; Height = 280; break;   // 高さは FitSection が決める
+                case SettingsSection.Backup: root.Controls.Add(_grpBackup); Width = 600; Height = 286; break;   // 高さは FitSection が決める
                 case SettingsSection.Language: root.Controls.Add(_grpLanguage); Width = 360; Height = 166; break;
-                default: root.Controls.Add(_grpMisc); root.Controls.Add(_grpAssetRoot); root.Controls.Add(_grpInventory); root.Controls.Add(_grpNpc); Width = 460; Height = 650; break;
+                default: root.Controls.Add(_grpMisc); root.Controls.Add(_grpAssetRoot); root.Controls.Add(_grpInventory); root.Controls.Add(_grpNpc); Width = 600; Height = 650; break;   // 高さは FitSection が決める
             }
 
             Controls.Add(root);
@@ -293,6 +293,7 @@ namespace InstantaleSaveEditor
             WireLanguagePreview();
 
             Localize();
+            FitSection();
             I18n.LanguageChanged += Localize;   // コンボでの言語プレビューに自フォームも追従する
         }
 
@@ -364,7 +365,7 @@ namespace InstantaleSaveEditor
         // 「バックアップ」グループ。
         private GroupBox BuildBackupGroup()
         {
-            _grpBackup = new GroupBox { Width = 410, Height = 180, Margin = new Padding(3) };
+            _grpBackup = new GroupBox { Width = 550, Height = 180, Margin = new Padding(3) };
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 8) };
 
             int r = 0;
@@ -383,7 +384,7 @@ namespace InstantaleSaveEditor
             folderRow.Controls.Add(_baseFolder); folderRow.Controls.Add(_btnBrowse);
             t.Controls.Add(folderRow, 1, r); r++;
 
-            _lblBaseHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+            _lblBaseHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(390, 0) };
             t.Controls.Add(_lblBaseHint, 1, r); r++;
 
             t.Controls.Add(_autoDelete, 0, r); t.SetColumnSpan(_autoDelete, 2); r++;
@@ -415,7 +416,7 @@ namespace InstantaleSaveEditor
         // 「表示」グループ（ウィンドウサイズなど画面表示に関する設定）。
         private GroupBox BuildMiscGroup()
         {
-            _grpMisc = new GroupBox { Width = 410, Height = 190, Margin = new Padding(3) };
+            _grpMisc = new GroupBox { Width = 550, Height = 190, Margin = new Padding(3) };
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 8) };
 
             int r = 0;
@@ -437,7 +438,7 @@ namespace InstantaleSaveEditor
             t.Controls.Add(_rememberPos, 0, r); t.SetColumnSpan(_rememberPos, 2); r++;
 
             t.Controls.Add(_skipNpcImages, 0, r); t.SetColumnSpan(_skipNpcImages, 2); r++;
-            _lblSkipNpcHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+            _lblSkipNpcHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(510, 0) };
             t.Controls.Add(_lblSkipNpcHint, 0, r); t.SetColumnSpan(_lblSkipNpcHint, 2); r++;
 
             _grpMisc.Controls.Add(t);
@@ -447,13 +448,14 @@ namespace InstantaleSaveEditor
         // 「インストールフォルダ指定」グループ（ゲーム導入先）。インベントリ以外の機能でも参照する共通設定。
         private GroupBox BuildAssetRootGroup()
         {
-            _grpAssetRoot = new GroupBox { Width = 410, Height = 130, Margin = new Padding(3) };
+            _grpAssetRoot = new GroupBox { Width = 550, Height = 130, Margin = new Padding(3) };
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 8) };
 
             int r = 0;
             _lblAssetRoot = new Label { AutoSize = true, Padding = new Padding(0, 6, 4, 0) };
             t.Controls.Add(_lblAssetRoot, 0, r);
             var folderRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            _assetRoot.Width = 300;   // 見出しと参照ボタンを含めて枠に収まる幅
             _btnBrowseAsset = new Button { AutoSize = true };
             _btnBrowseAsset.Click += (_, _) =>
             {
@@ -464,10 +466,10 @@ namespace InstantaleSaveEditor
             folderRow.Controls.Add(_assetRoot); folderRow.Controls.Add(_btnBrowseAsset);
             t.Controls.Add(folderRow, 1, r); r++;
 
-            _lblAssetNote = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+            _lblAssetNote = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(390, 0) };
             t.Controls.Add(_lblAssetNote, 1, r); r++;
 
-            _lblAssetHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+            _lblAssetHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(390, 0) };
             t.Controls.Add(_lblAssetHint, 1, r); r++;
 
             _grpAssetRoot.Controls.Add(t);
@@ -477,12 +479,14 @@ namespace InstantaleSaveEditor
         // 「ModLoader 連携」グループ（ローダのフォルダ。装備欄 MOD の装備と、装備画像 MOD の絵を表示に使う）。
         private GroupBox BuildModLoaderGroup()
         {
-            _grpModLoader = new GroupBox { Width = 410, Height = 170, Margin = new Padding(3) };
-            var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 8) };
+            _grpModLoader = new GroupBox { Width = 550, Height = 170, Margin = new Padding(3) };
+            // 見出しは入力欄の上に置く（パスが長いので入力欄を広く取る）。高さは文言の長さで決める（FitSection）。
+            var t = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 8, 8, 8) };
 
             int r = 0;
-            _lblModLoaderRoot = new Label { AutoSize = true, Padding = new Padding(0, 6, 4, 0) };
-            t.Controls.Add(_lblModLoaderRoot, 0, r);
+            _lblModLoaderRoot = new Label { AutoSize = true, Padding = new Padding(0, 2, 0, 0) };
+            t.Controls.Add(_lblModLoaderRoot, 0, r); r++;
+            _modLoaderRoot.Width = 430;
             var folderRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             _btnBrowseModLoader = new Button { AutoSize = true };
             _btnBrowseModLoader.Click += (_, _) =>
@@ -492,12 +496,12 @@ namespace InstantaleSaveEditor
                 if (d.ShowDialog(this) == DialogResult.OK) _modLoaderRoot.Text = d.SelectedPath;
             };
             folderRow.Controls.Add(_modLoaderRoot); folderRow.Controls.Add(_btnBrowseModLoader);
-            t.Controls.Add(folderRow, 1, r); r++;
+            t.Controls.Add(folderRow, 0, r); r++;
 
-            _lblModLoaderStatus = new Label { AutoSize = true, MaximumSize = new Size(300, 0) };
-            t.Controls.Add(_lblModLoaderStatus, 1, r); r++;
-            _lblModLoaderHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(300, 0) };
-            t.Controls.Add(_lblModLoaderHint, 1, r); r++;
+            _lblModLoaderStatus = new Label { AutoSize = true, MaximumSize = new Size(510, 0), Margin = new Padding(3, 4, 3, 4) };
+            t.Controls.Add(_lblModLoaderStatus, 0, r); r++;
+            _lblModLoaderHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(510, 0) };
+            t.Controls.Add(_lblModLoaderHint, 0, r); r++;
             _modLoaderRoot.TextChanged += (_, _) => UpdateModLoaderStatus();
 
             _grpModLoader.Controls.Add(t);
@@ -509,21 +513,46 @@ namespace InstantaleSaveEditor
         {
             if (_lblModLoaderStatus == null) return;
             string text = _modLoaderRoot.Text.Trim();
-            if (text.Length == 0) { _lblModLoaderStatus.Text = I18n.T("settings.modLoader.off"); _lblModLoaderStatus.ForeColor = SystemColors.GrayText; return; }
+            if (text.Length == 0) { _lblModLoaderStatus.Text = I18n.T("settings.modLoader.off"); _lblModLoaderStatus.ForeColor = SystemColors.GrayText; FitSection(); return; }
             string root = ModLoaderLink.Normalize(text);
-            if (root == null) { _lblModLoaderStatus.Text = I18n.T("settings.modLoader.notFound"); _lblModLoaderStatus.ForeColor = Color.Firebrick; return; }
+            if (root == null) { _lblModLoaderStatus.Text = I18n.T("settings.modLoader.notFound"); _lblModLoaderStatus.ForeColor = Color.Firebrick; FitSection(); return; }
             bool eq = ModLoaderLink.FindMod(ModLoaderLink.EquipmentSlotsMod, root) != null;
             bool img = ModLoaderLink.FindMod(ModLoaderLink.ItemImageMod, root) != null;
             _lblModLoaderStatus.Text = I18n.T("settings.modLoader.found",
                 I18n.T(eq ? "settings.modLoader.yes" : "settings.modLoader.no"),
                 I18n.T(img ? "settings.modLoader.yes" : "settings.modLoader.no"));
             _lblModLoaderStatus.ForeColor = eq || img ? Color.ForestGreen : Color.DarkGoldenrod;
+            FitSection();
+        }
+
+        // 画面の高さを文言に合わせる（言語や状態の文で行数が変わるので、枠の高さを固定にしない）。
+        // 枠の高さ = 中身 + 枠の見出しと下端の分。画面 = 枠の合計 + 外側の余白 + ボタン列。画面に収まらなければスクロールする。
+        private void FitSection()
+        {
+            GroupBox[] groups = _section switch
+            {
+                SettingsSection.ModLoader => new[] { _grpModLoader },
+                SettingsSection.Backup => new[] { _grpBackup },
+                SettingsSection.Language => new[] { _grpLanguage },
+                _ => new[] { _grpMisc, _grpAssetRoot, _grpInventory, _grpNpc },
+            };
+            if (groups.Any(g => g == null)) return;
+            int total = 0;
+            foreach (var g in groups)
+            {
+                if (g.Controls.Count > 0 && g.Controls[0] is TableLayoutPanel t)
+                    g.Height = t.GetPreferredSize(new Size(g.DisplayRectangle.Width, 0)).Height + (g.Height - g.DisplayRectangle.Height);
+                total += g.Height + g.Margin.Vertical;
+            }
+            int wanted = total + 20 + 46 + 4;
+            int max = (Screen.FromControl(this)?.WorkingArea.Height ?? wanted) - (Height - ClientSize.Height);
+            ClientSize = new Size(ClientSize.Width, Math.Min(wanted, max));
         }
 
         // 「インベントリ」グループ（グリッド列数/行数）。
         private GroupBox BuildInventoryGroup()
         {
-            _grpInventory = new GroupBox { Width = 410, Height = 100, Margin = new Padding(3) };
+            _grpInventory = new GroupBox { Width = 550, Height = 100, Margin = new Padding(3) };
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 8) };
 
             int r = 0;
@@ -542,11 +571,11 @@ namespace InstantaleSaveEditor
         // 「NPCエクスポート」グループ（ワールド毎に分けるか）。
         private GroupBox BuildNpcGroup()
         {
-            _grpNpc = new GroupBox { Width = 410, Height = 90, Margin = new Padding(3) };
+            _grpNpc = new GroupBox { Width = 550, Height = 90, Margin = new Padding(3) };
             var t = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8, 20, 8, 8) };
 
             t.Controls.Add(_npcPerWorld, 0, 0);
-            _lblNpcHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+            _lblNpcHint = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(510, 0) };
             t.Controls.Add(_lblNpcHint, 0, 1);
 
             _grpNpc.Controls.Add(t);
