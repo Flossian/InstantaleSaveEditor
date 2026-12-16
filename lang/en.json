@@ -541,6 +541,7 @@
   "imgpick.previewInfo": "{0}\nSize: {1} px\nSource: {2}\n{3}",
   "imgpick.sourceGame": "Game",
   "imgpick.sourceMod": "Mod (item images)",
+  "imgpick.sourceRedraw": "Mod (redrawn stock image)",
   "imgpick.noAssetRoot": "The game install folder is not set. Set it in Settings.",
   "player.injuryOf": "injury of {0}",
   "player.newTrait": "New trait",

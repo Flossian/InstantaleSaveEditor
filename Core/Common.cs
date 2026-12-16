@@ -1073,13 +1073,13 @@ namespace InstantaleSaveEditor
 
         // アセット先からの相対パスで画像を読み込む（プレビュー用）。解決不能・未設定・例外時は null。
         // 元PNGをロックしないよう ReadAllBytes→MemoryStream 経由で複製を返す。
-        // image_src をゲーム導入先（と ModLoader の絵の置き場）から解決して読む（ModLoaderLink.ResolveAsset）。
+        // image_src をゲーム導入先（と ModLoader の絵の置き場）から解決して読む（ModLoaderLink.ShownAsset。描き直しが入ならその絵）。
         private static Image LoadAssetImage(string assetRoot, string rel)
         {
             if (string.IsNullOrEmpty(assetRoot) || string.IsNullOrEmpty(rel)) return null;
             try
             {
-                string full = ModLoaderLink.ResolveAsset(rel);
+                string full = ModLoaderLink.ShownAsset(rel);
                 if (full == null) return null;
                 byte[] bytes = File.ReadAllBytes(full);
                 using var ms = new MemoryStream(bytes);

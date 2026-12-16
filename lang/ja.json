@@ -541,6 +541,7 @@
   "imgpick.previewInfo": "{0}\n大きさ: {1} px\n置き場: {2}\n{3}",
   "imgpick.sourceGame": "ゲーム",
   "imgpick.sourceMod": "MOD（装備画像追加）",
+  "imgpick.sourceRedraw": "MOD（素の絵の描き直し）",
   "imgpick.noAssetRoot": "ゲーム導入先が未設定です。設定でゲーム導入先を指定してください。",
   "player.injuryOf": "{0} の損傷",
   "player.newTrait": "新しい特性",

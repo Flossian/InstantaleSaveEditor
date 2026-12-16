@@ -101,6 +101,7 @@ namespace InstantaleSaveEditor
             // 同じルートなら解決失敗(null)だけ捨てて再試行させる（インポートや倉庫取出で
             // 画像が後から復元された場合に、プレースホルダ表示と警告が残らないように）。
             string newRoot = string.Join("|", ModLoaderLink.AssetRoots());
+            if (ModLoaderLink.RedrawRoot() is string redraw) newRoot += "|" + redraw;   // 描き直しの入／切でも捨てる
             if (!string.Equals(newRoot, _assetKey, StringComparison.OrdinalIgnoreCase))
             {
                 foreach (var img in _imgCache.Values) img?.Dispose();
@@ -347,7 +348,7 @@ namespace InstantaleSaveEditor
         };
 
         // ---------------- 画像解決・キャッシュ ----------------
-        // image_src をゲーム導入先（と ModLoader の絵の置き場）から解決して読み込む（ModLoaderLink.ResolveAsset）。
+        // image_src をゲーム導入先（と ModLoader の絵の置き場）から解決して読み込む（ModLoaderLink.ShownAsset。描き直しが入ならその絵）。
         // File.ReadAllBytes→MemoryStream 経由で元PNGをロックしない。解決不能・未設定・例外時は null（プレースホルダ表示）。
         private Image ResolveImage(string id)
         {
@@ -358,7 +359,7 @@ namespace InstantaleSaveEditor
             Image img = null;
             try
             {
-                string full = ModLoaderLink.ResolveAsset(src);
+                string full = ModLoaderLink.ShownAsset(src);
                 if (full != null)
                 {
                     byte[] bytes = File.ReadAllBytes(full);
@@ -1491,7 +1492,7 @@ namespace InstantaleSaveEditor
         // 選んだ画像の拡大表示（ドット絵なので整数倍・最近傍で描く）と、その情報（名前・大きさ・置き場）。
         private readonly PixelPreview _preview = new() { Dock = DockStyle.Fill };
         private readonly Label _previewInfo = new() { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(2, 6, 2, 0), AutoEllipsis = true };
-        private readonly Dictionary<string, (string full, bool mod)> _fileOf = new(StringComparer.OrdinalIgnoreCase);   // 相対パス → 実ファイル
+        private readonly Dictionary<string, (string full, string source)> _fileOf = new(StringComparer.OrdinalIgnoreCase);   // 相対パス → 見せる実ファイルと置き場の文言キー
 
         // 選択された画像の GameAssetRoot からの相対パス（未選択は null）。
         public string ResultPath { get; private set; }
@@ -1652,9 +1653,12 @@ namespace InstantaleSaveEditor
                 int i = 0;
                 foreach (var (f, relPath, mod) in files)
                 {
-                    _fileOf[relPath] = (f, mod);
+                    // MOD の描き直しが入なら、一覧も拡大表示もゲームで見える絵にする（選ばれるパスは素の絵のまま）。
+                    string redrawn = ModLoaderLink.RedrawnAsset(relPath);
+                    string shown = redrawn ?? f;
+                    _fileOf[relPath] = (shown, redrawn != null ? "imgpick.sourceRedraw" : mod ? "imgpick.sourceMod" : "imgpick.sourceGame");
                     string key = i.ToString();
-                    var thumb = MakeThumb(f, 56);
+                    var thumb = MakeThumb(shown, 56);
                     if (thumb != null) { _thumbs.Images.Add(key, thumb); _live.Add(thumb); }   // 破棄は次回再構築/Dispose で
                     string label = Path.GetFileNameWithoutExtension(f) + (mod ? " [MOD]" : "");
                     _images.Items.Add(new ListViewItem(label) { ImageKey = thumb != null ? key : null, Tag = relPath });
@@ -1741,9 +1745,9 @@ namespace InstantaleSaveEditor
             catch { }
             _preview.SetImage(img);
             _previewInfo.Text = I18n.T("imgpick.previewInfo",
-                Path.GetFileName(file.full),
+                Path.GetFileName(rel),
                 img != null ? $"{img.Width}×{img.Height}" : "-",
-                I18n.T(file.mod ? "imgpick.sourceMod" : "imgpick.sourceGame"),
+                I18n.T(file.source),
                 rel);
         }
 

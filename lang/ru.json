@@ -541,6 +541,7 @@
   "imgpick.previewInfo": "{0}\nРазмер: {1} px\nИсточник: {2}\n{3}",
   "imgpick.sourceGame": "Игра",
   "imgpick.sourceMod": "Мод (изображения предметов)",
+  "imgpick.sourceRedraw": "Мод (перерисованное изображение игры)",
   "imgpick.noAssetRoot": "Папка установки игры не задана. Укажите её в настройках.",
   "player.injuryOf": "повреждение: {0}",
   "player.newTrait": "Новая черта",

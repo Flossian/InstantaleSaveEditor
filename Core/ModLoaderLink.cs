@@ -6,6 +6,11 @@
 //   ゲームのフォルダに無いと、MOD が足した探し先（images\<分類>\ と state\item_image_cross\）を順に見る。
 //   エディタも同じ順で探す（ゲーム導入先 → 分類フォルダ → state\item_image_cross）。
 //
+// ・素の絵の描き直し（128_ の設定 USE_REDRAW「素の絵を描き直しで見せる」）
+//   入れていると、ゲームの画面では素の絵の代わりに `images\redraw\<品種>\<鍵>.png` が出る（image_src は素の絵のまま）。
+//   エディタも表示だけを同じ絵に替える（ShownAsset）。設定は mod.json の既定 → settings\mod_settings.json →
+//   ワールド別の state\item_image_variety\<世界>.json の順に重ねる。MOD 自体を切っていれば替えない。
+//
 // ・装備欄の控え（333_equipment_slots）
 //   装備欄に入れた品はセーブでは inventory に混ざっていて、どの品がどの部位に居るかは
 //   `state\equipment_slots\<世界>×<主人公>.json`（{持ち主: {品の鍵: [x, y]}}。主人公は名前、仲間は "npc:<id>"。
@@ -81,6 +86,7 @@ namespace InstantaleSaveEditor
 
         private static string _rootsKey;
         private static List<string> _roots = new();
+        private static string _itemImageMod;   // 128_ のフォルダ（_roots と一緒に探し直す）
 
         // image_src を解決する基準フォルダの並び（ゲーム導入先 → 128_ の分類フォルダ → state\item_image_cross）。
         // 設定が変わるまでは作り直さない。
@@ -91,7 +97,8 @@ namespace InstantaleSaveEditor
             if (key == _rootsKey) return _roots;
             var list = new List<string>();
             if (!string.IsNullOrWhiteSpace(game)) list.Add(game);
-            if (FindMod(ItemImageMod) is string mod)
+            _itemImageMod = FindMod(ItemImageMod);
+            if (_itemImageMod is string mod)
             {
                 try
                 {
@@ -123,6 +130,78 @@ namespace InstantaleSaveEditor
             }
             return null;
         }
+
+        // ---------------- 素の絵の描き直し ----------------
+
+        // 開いているデータのルート（ワールド別の設定を引くのに使う）。MainForm が設定する。
+        public static Func<JsonObject> CurrentRoot { get; set; }
+
+        private static string _redrawKey;
+        private static string _redrawRoot;
+
+        // 描き直しの置き場（images\redraw）。MOD が無い・切っている・設定が切なら null。
+        // 設定のファイルが書き換わったら読み直す（ModLoader の設定画面で替えた値に追従する）。
+        public static string RedrawRoot()
+        {
+            AssetRoots();   // 設定が変わっていれば _itemImageMod も探し直す
+            if (_itemImageMod is not string mod || Root is not string loader) return null;
+
+            string mods = Path.GetDirectoryName(mod);
+            string order = Path.Combine(mods, "load_order.local.json");   // 手元用があればローダはこちらだけを読む
+            if (!File.Exists(order)) order = Path.Combine(mods, "load_order.json");
+            string manifest = Path.Combine(mod, "mod.json");
+            string chosen = Path.Combine(loader, "settings", "mod_settings.json");
+            // 世界名にファイル名へ使えない文字があるときは、装備欄の控えと同じくワールド別の設定を読まない。
+            string world = WorldKey(CurrentRoot?.Invoke());
+            string perWorld = world != null && world.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                ? Path.Combine(loader, "state", ItemImageMod, world + ".json") : null;
+
+            string key = string.Join("|", new[] { order, manifest, chosen, perWorld }
+                .Select(p => p == null ? "" : p + "*" + File.GetLastWriteTimeUtc(p).Ticks));
+            if (key == _redrawKey) return _redrawRoot;
+
+            string name = Path.GetFileName(mod);
+            bool off = J.Arr(ReadJson(order), "disabled")?.Any(n => n is JsonValue v && v.TryGetValue<string>(out var s) && s == name) == true;
+            bool use = J.Bool(J.Obj(J.Obj(ReadJson(manifest), "settings"), "USE_REDRAW"), "default");
+            use = J.Bool(J.Obj(ReadJson(chosen), name), "USE_REDRAW", use);
+            use = J.Bool(ReadJson(perWorld), "USE_REDRAW", use);
+            string dir = Path.Combine(mod, "images", "redraw");
+            _redrawRoot = use && !off && Directory.Exists(dir) ? dir : null;
+            _redrawKey = key;
+            return _redrawRoot;
+        }
+
+        private static JsonObject ReadJson(string path)
+        {
+            try { return path != null && File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null; }
+            catch { return null; }
+        }
+
+        // 素の絵の相対パスに対応する描き直しの実ファイル。無い・使わない設定なら null。
+        // 部位をまたいだ写し `<品種>/xs.<元の品種>.<鍵>.png` は元の品種の絵を見る（128_ の stock_key と同じ）。
+        public static string RedrawnAsset(string rel)
+        {
+            if (string.IsNullOrEmpty(rel) || RedrawRoot() is not string root) return null;
+            string norm = rel.Replace('\\', '/');
+            int at = norm.IndexOf(ItemDir + "/", StringComparison.Ordinal);
+            if (at < 0 || !norm.EndsWith(".png", StringComparison.Ordinal)) return null;
+            var parts = norm[(at + ItemDir.Length + 1)..^4].Split('/');
+            if (parts.Length != 2) return null;
+            string slot = parts[0], id = parts[1];
+            if (id.StartsWith("xs.", StringComparison.Ordinal))
+            {
+                var origin = id[3..].Split('.', 2);
+                if (origin.Length != 2) return null;
+                slot = origin[0]; id = origin[1];
+            }
+            if (slot.Length == 0 || id.Length == 0) return null;
+            string full = SafePath.ResolveUnder(root, slot + "/" + id + ".png");
+            return full != null && File.Exists(full) ? full : null;
+        }
+
+        // 画面に見せる絵の実ファイル（描き直しがあればそれ、無ければ ResolveAsset）。
+        // 表示専用。書き出し（zip への同梱）は素の絵のままにするので ResolveAsset を使う。
+        public static string ShownAsset(string rel) => RedrawnAsset(rel) ?? ResolveAsset(rel);
 
         // 画像一覧（ImagePickerDialog）用: 各基準フォルダの item_candidates_dark（無ければ Assets\images）。
         public static IEnumerable<(string root, string itemsDir)> ItemImageDirs()

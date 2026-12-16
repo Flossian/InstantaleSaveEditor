@@ -49,6 +49,7 @@ namespace InstantaleSaveEditor
         public MainForm(Settings settings)
         {
             _settings = settings ?? new Settings();
+            ModLoaderLink.CurrentRoot = () => _root;   // アイテム画像の描き直しのワールド別の設定を引くのに使う
             ApplyWindowSettings();   // 設定に基づいてサイズ/位置を決める（既定はセンター表示）
 
             // Fill(本体=タブ) を先に、端の Top(メニュー)/Bottom(ステータス) を後に追加して重なりを防ぐ。

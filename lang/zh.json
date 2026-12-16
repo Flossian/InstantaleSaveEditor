@@ -541,6 +541,7 @@
   "imgpick.previewInfo": "{0}\n大小: {1} px\n位置: {2}\n{3}",
   "imgpick.sourceGame": "游戏",
   "imgpick.sourceMod": "MOD（装备图像追加）",
+  "imgpick.sourceRedraw": "MOD（原版图片的重绘）",
   "imgpick.noAssetRoot": "未设置游戏安装目录。请在设置中指定。",
   "player.injuryOf": "{0} 的损伤",
   "player.newTrait": "新特性",
