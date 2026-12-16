@@ -154,7 +154,7 @@
   "msg.worldSync.skipped": "\n因世界数据中没有目标区域/节点而未能复制：{0}",
   "msg.worldSync.indexNote": "\n\nindex（编号计数器）也已在存档侧对齐。请保存存档。",
   "title.indexLag": "编号计数器（index）落后",
-  "msg.indexLag": "编号计数器（index）落后于存档中已存在的 id。\n\n{0}\n\n游戏会从 index 分配新的区域、设施、NPC 等的 id，即使已有同 id 的记录也会覆盖（例如新城镇的店主覆盖已有 NPC）。\n旧版编辑器或 MOD 在未推进 index 的情况下添加记录时会出现这种情况。\n\n是否将 index 推进到“现有最大 id + 1”？（保存后生效）",
+  "msg.indexLag": "编号计数器（index）落后于存档中已存在的 id。\n\n{0}\n\n游戏会从 index 分配新的区域、设施、NPC 等的 id，即使已有同 id 的记录也会覆盖（例如新城镇的店主覆盖已有 NPC）。\n旧版编辑器或 MOD 在未推进 index 的情况下添加记录时会出现这种情况。如果只有 facility 落后，则是游戏本体的错误：游玩途中生成的任务地下城不会推进 index，因此生成下一个地下城后还会再次落后。\n\n是否将 index 推进到“现有最大 id + 1”？（保存后生效）",
   "msg.indexLag.line": "  {0}: index {1} ／ 现有最大 {2}",
   "status.indexRepaired": "已推进 {0} 个 index 计数器（未保存）",
   "worldsync.intro": "存在于存档但不在世界数据中的记录。勾选的项目将复制到世界数据。\n游戏为委托生成的地下城（仅存在于存档中属于正常）默认不勾选。\n写入目标：{0}",
