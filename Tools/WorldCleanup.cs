@@ -5,9 +5,9 @@
 //   - 全 NPC の memory（記憶の要約）と knowledge を初期値に
 //   - 全 NPC の relationship を初期値（player のみ）に置き換え
 //   - 全 NPC の config から雇用の記録（employed_price / companion_quest_growth）を外す
-//   - パーティ（game_variables.party / original_party）を解散し、仲間を初期配置へ戻す
-//     （relationship の "同行中" が消えるため、名簿だけ残すと会話の分岐と食い違う）
-// 保存対象モデル（root）を直接書き換える。呼び出し側で world / 変数タブを再バインドすること。
+// 対象はワールドデータ（world_data.json）だけ。savedata.json を開いているときも、呼び出し側が相方の
+// world_data.json を読んで渡す。遊んでいるセーブを渡すと全員の記録と進み具合が消えるので、ここでも受け付けない。
+// 居場所は変えない。一律に initial_location へ戻すと店から主が居なくなる世界があるため、人を選んで直す WorldFix に任せる。
 // 初期値（好感度・関係・記憶の要約）はワールドの言語（GameText）で書く。
 // MOD（InstantaleModLoader）が state\ に持つ世界ごとの記録はセーブの外にあり、ここでは消えない。
 using System.Text.Json.Nodes;
@@ -24,14 +24,18 @@ namespace InstantaleSaveEditor
         {
             public readonly int Quests;   // status を incomplete に戻したストーリークエスト数
             public readonly int Npcs;      // 初期化した NPC 数
-            public readonly int Party;     // パーティから外した仲間の数
-            public Result(int quests, int npcs, int party) { Quests = quests; Npcs = npcs; Party = party; }
+            public Result(int quests, int npcs) { Quests = quests; Npcs = npcs; }
         }
 
-        // root（savedata / world_data）に対してクリーンアップを実行し、件数を返す。
+        // 遊んでいるセーブか（player_data / game_variables は savedata にだけある）。
+        public static bool IsSave(JsonObject root)
+            => J.Obj(root, "player_data") != null || J.Obj(root, "game_variables") != null;
+
+        // world_data に対してクリーンアップを実行し、件数を返す。savedata を渡すと例外。
         public static Result Run(JsonObject root)
         {
-            int quests = 0, npcs = 0, party = 0;
+            if (IsSave(root)) throw new ArgumentException("savedata は初期化しない", nameof(root));
+            int quests = 0, npcs = 0;
 
             if (J.Obj(root, "story_quests") is JsonObject sq)
             {
@@ -49,8 +53,7 @@ namespace InstantaleSaveEditor
             }
 
             string lang = GameText.LanguageOf(root);   // 初期値はゲームと同じくワールドの言語で書く
-            var ns = J.Obj(root, "npcs");
-            if (ns != null)
+            if (J.Obj(root, "npcs") is JsonObject ns)
             {
                 foreach (var kv in ns)
                 {
@@ -66,26 +69,7 @@ namespace InstantaleSaveEditor
                 }
             }
 
-            if (J.Obj(root, "game_variables") is JsonObject gv)
-            {
-                foreach (var key in new[] { "party", "original_party" })
-                {
-                    if (J.Arr(gv, key) is not JsonArray arr) continue;
-                    for (int i = arr.Count - 1; i >= 0; i--)
-                    {
-                        string id = arr[i]?.ToString() ?? "";
-                        if (id == "player") continue;
-                        arr.RemoveAt(i);
-                        if (key == "party")
-                        {
-                            party++;
-                            ReturnHome(ns?[id] as JsonObject);
-                        }
-                    }
-                }
-            }
-
-            return new Result(quests, npcs, party);
+            return new Result(quests, npcs);
         }
 
         // memory の各項目を初期値へ戻す（項目の並びは変えない。配列は空、文字列は空、brief_summary は「ゲーム開始」）。
@@ -98,16 +82,6 @@ namespace InstantaleSaveEditor
                 else if (memory[key] is JsonArray) memory[key] = new JsonArray();
                 else if (memory[key] is JsonValue v && v.TryGetValue<string>(out _)) memory[key] = "";
             }
-        }
-
-        // 外した仲間を初期配置（雇われた場所）へ戻す。ゲームのパーティ解散と同じ置き先。
-        private static void ReturnHome(JsonObject npc)
-        {
-            if (J.Obj(npc, "initial_location") is not JsonObject il) return;
-            string area = J.Str(il, "area");
-            if (string.IsNullOrEmpty(area)) return;
-            npc["current_area"] = area;
-            npc["current_location"] = il["facility"]?.DeepClone();
         }
 
     }

@@ -2,6 +2,7 @@
 bin/
 obj/
 publish/
+work/
 *.user
 *.suo
 .vs/

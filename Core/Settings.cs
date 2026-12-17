@@ -114,18 +114,27 @@ namespace InstantaleSaveEditor
     // 自動バックアップ。保存の「上書き直前」に呼び、上書き対象のディスク上ファイルを ZIP として退避する。
     internal static class BackupManager
     {
-        // 上書き直前のバックアップ。例外時もクラッシュさせず通知のみ。
-        //   savePath: これから上書きするファイルのパス
-        //   newBytes: これから書き込む内容（差分なしならスキップ判定に使う）
+        // 上書き直前のバックアップ。失敗しても知らせるだけで、保存は続ける（成否が要るなら TryBackup）。
         public static void BackupBeforeOverwrite(string savePath, byte[] newBytes, Settings s)
         {
+            if (!TryBackup(savePath, newBytes, s, out string error))
+                MessageBox.Show(I18n.T("msg.backupFailed") + "\n\n" + error,
+                    I18n.T("title.backupFailed"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        // 上書き直前のバックアップの本体。取れなかったときだけ false（設定が OFF・元が無い・内容が同じなら true）。画面は出さない。
+        //   savePath: これから上書きするファイルのパス
+        //   newBytes: これから書き込む内容（差分なしならスキップ判定に使う）
+        public static bool TryBackup(string savePath, byte[] newBytes, Settings s, out string error)
+        {
+            error = null;
             try
             {
-                if (s == null || !s.AutoBackupEnabled) return;
-                if (string.IsNullOrEmpty(savePath) || !File.Exists(savePath)) return;   // 新規保存はスキップ
+                if (s == null || !s.AutoBackupEnabled) return true;
+                if (string.IsNullOrEmpty(savePath) || !File.Exists(savePath)) return true;   // 新規保存はスキップ
 
                 byte[] existing = File.ReadAllBytes(savePath);
-                if (newBytes != null && existing.AsSpan().SequenceEqual(newBytes)) return;   // 内容が同一ならスキップ
+                if (newBytes != null && existing.AsSpan().SequenceEqual(newBytes)) return true;   // 内容が同一ならスキップ
 
                 // プレイヤー名（＝キャラ名）はディスク上の（上書き前の）内容から取得する。
                 string player = "unknown";
@@ -173,12 +182,9 @@ namespace InstantaleSaveEditor
                 if (s.AutoDeleteOldBackups)
                     PruneOld(destDir, prefix, s.BackupRetentionCount,
                              string.IsNullOrWhiteSpace(s.BackupBaseFolderOverride) ? $"{player}_savedata_" : null);
+                return true;
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show(I18n.T("msg.backupFailed") + "\n\n" + ex.Message,
-                    I18n.T("title.backupFailed"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+            catch (Exception ex) { error = ex.Message; return false; }
         }
 
         // 同系列のバックアップを更新日時の新しい順に keep 件残し、超過分を削除する。

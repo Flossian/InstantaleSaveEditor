@@ -41,7 +41,7 @@ namespace InstantaleSaveEditor
         // Localize() で文言を再適用するため、可視文言を持つ要素を保持する。
         private TabPage _tpPlayer, _tpWorld, _tpVars, _tpMod;
         private ToolStripMenuItem _miFile, _miFileOpen, _miFileRecent, _miFileSave, _miFileSaveAs, _miFileExport, _miFileExit;
-        private ToolStripMenuItem _miTools, _miToolGenerateWorld, _miToolCreateQuest, _miToolExtract, _miToolImportNpc, _miToolImportFacility, _miToolPlayerToNpc, _miToolPlayerToPreset, _miToolCleanup, _miToolSyncWorld, _miToolRepairImages, _miToolCompactQuestLog, _miToolEditRaw;
+        private ToolStripMenuItem _miTools, _miToolGenerateWorld, _miToolCreateQuest, _miToolExtract, _miToolImportNpc, _miToolImportFacility, _miToolPlayerToNpc, _miToolPlayerToPreset, _miToolCleanup, _miToolWorldFix, _miToolSyncWorld, _miToolRepairImages, _miToolCompactQuestLog, _miToolEditRaw;
         private ToolStripMenuItem _miSettings, _miSettingsBackup, _miSettingsLang, _miSettingsMisc, _miSettingsModLoader;
         private ToolStripMenuItem _miAutoBackup;   // メニュー右端の自動バックアップ ON/OFF トグル表示
         private string _statusKey = "status.initial";   // 現在のステータス文言キー（言語切替時に再解決する）
@@ -101,6 +101,7 @@ namespace InstantaleSaveEditor
             _miToolPlayerToNpc.Text = I18n.T("menu.tools.playerToNpc");
             _miToolPlayerToPreset.Text = I18n.T("menu.tools.playerToPreset");
             _miToolCleanup.Text = I18n.T("menu.tools.cleanup");
+            _miToolWorldFix.Text = I18n.T("menu.tools.worldFix");
             _miToolSyncWorld.Text = I18n.T("menu.tools.syncWorld");
             _miToolRepairImages.Text = I18n.T("menu.tools.repairImages");
             _miToolCompactQuestLog.Text = I18n.T("menu.tools.compactQuestLog");
@@ -155,6 +156,7 @@ namespace InstantaleSaveEditor
             _miToolPlayerToNpc = new ToolStripMenuItem(null, null, (_, _) => PlayerToNpc());
             _miToolPlayerToPreset = new ToolStripMenuItem(null, null, (_, _) => PlayerToPreset());
             _miToolCleanup = new ToolStripMenuItem(null, null, (_, _) => CleanupWorld());
+            _miToolWorldFix = new ToolStripMenuItem(null, null, (_, _) => FixWorld());
             _miToolSyncWorld = new ToolStripMenuItem(null, null, (_, _) => SyncWorld());
             _miToolRepairImages = new ToolStripMenuItem(null, null, (_, _) => RepairImagePaths());
             _miToolCompactQuestLog = new ToolStripMenuItem(null, null, (_, _) => CompactQuestEventLog());
@@ -170,6 +172,7 @@ namespace InstantaleSaveEditor
             _miTools.DropDownItems.Add(_miToolPlayerToPreset);
             _miTools.DropDownItems.Add(new ToolStripSeparator());
             _miTools.DropDownItems.Add(_miToolCleanup);
+            _miTools.DropDownItems.Add(_miToolWorldFix);
             _miTools.DropDownItems.Add(_miToolSyncWorld);
             _miTools.DropDownItems.Add(_miToolRepairImages);
             _miTools.DropDownItems.Add(_miToolCompactQuestLog);
@@ -207,7 +210,7 @@ namespace InstantaleSaveEditor
             bool loaded = _root != null;
             _miFileSave.Enabled = _miFileSaveAs.Enabled = _miFileExport.Enabled = loaded;
             _miToolCreateQuest.Enabled = _miToolImportNpc.Enabled = _miToolImportFacility.Enabled = _miToolPlayerToNpc.Enabled
-                = _miToolPlayerToPreset.Enabled = _miToolCleanup.Enabled = _miToolSyncWorld.Enabled = _miToolRepairImages.Enabled = _miToolCompactQuestLog.Enabled = _miToolEditRaw.Enabled = loaded;
+                = _miToolPlayerToPreset.Enabled = _miToolCleanup.Enabled = _miToolWorldFix.Enabled = _miToolSyncWorld.Enabled = _miToolRepairImages.Enabled = _miToolCompactQuestLog.Enabled = _miToolEditRaw.Enabled = loaded;
         }
 
         // 「最近開いたファイル」のドロップダウンを設定の履歴から作り直す。履歴が空なら無効化する。
@@ -493,14 +496,20 @@ namespace InstantaleSaveEditor
             _baseline = Codec.Encode(_root);
             // 相方の world_data.json（savedata を開いたときだけ）。保存時の同期と突き合わせツールで使う。
             // 以後の追加・削除を拾うため、読み込み時点の id 集合を控える。
-            _worldPath = J.Obj(_root, "player_data") != null ? WorldSync.PartnerPath(_path) : null;
-            _worldPlain = _worldPath != null && Codec.IsPlainJsonFile(_worldPath);
+            AttachPartner();
             _worldMissingWarned = false;
             _saveBase = IdSet.Capture(_root);
             UpdateMenuState();
             UpdateTitle();
             Status("status.loaded");
             CheckIndexLag();
+        }
+
+        // 開いているパスから相方の world_data.json を決める。
+        private void AttachPartner()
+        {
+            _worldPath = J.Obj(_root, "player_data") != null ? WorldSync.PartnerPath(_path) : null;
+            _worldPlain = _worldPath != null && Codec.IsPlainJsonFile(_worldPath);
         }
 
         // index（採番カウンタ）が実在の id に追いついていなければ知らせ、了承されたら進める。
@@ -627,20 +636,26 @@ namespace InstantaleSaveEditor
         }
 
         // world_data.json を savedata と同じ手順（バックアップ → 一時ファイル経由の置換）で書き戻す。
-        private bool WriteWorld(JsonObject world)
+        // failKey: 書けなかったときの文言（{0}=パス {1}=理由）。
+        // needBackup: 控えが取れなかったら、書く前に続けるかを聞く（記録を消す書き込み用。断られたら書かずに false）。
+        private bool WriteWorld(JsonObject world, string failKey = "msg.worldSync.writeFailed", bool needBackup = false)
         {
             try
             {
                 byte[] bytes = _worldPlain
                     ? new UTF8Encoding(false).GetBytes(world.ToJsonString(Codec.Pretty))
                     : Codec.Encode(world);
-                BackupManager.BackupBeforeOverwrite(_worldPath, bytes, _settings);
+                if (!needBackup) BackupManager.BackupBeforeOverwrite(_worldPath, bytes, _settings);
+                else if (!BackupManager.TryBackup(_worldPath, bytes, _settings, out string error)
+                    && MessageBox.Show(this, I18n.T("msg.backupFailedAsk", error), I18n.T("title.backupFailed"),
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+                    return false;
                 Codec.WriteAtomic(_worldPath, bytes);
                 return true;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, I18n.T("msg.worldSync.writeFailed", _worldPath, ex.Message), I18n.T("title.saveFailed"),
+                MessageBox.Show(this, I18n.T(failKey, _worldPath, ex.Message), I18n.T("title.saveFailed"),
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
@@ -659,6 +674,13 @@ namespace InstantaleSaveEditor
             _path = dlg.FileName;
             // 失敗時は元のパスへ戻す（表示や次回 Ctrl+S の保存先が変わったままにならないように）。
             if (!SaveFile()) { _path = prev; return false; }
+            // 別のスロットへ保存したら、以後の相方はそのスロットのもの（保存先を開き直したのと同じ状態にする）。
+            // 保存の前に替えないのは、読み込み後の追加・削除を別の世界へ写さないため。
+            if (!string.Equals(prev, _path, StringComparison.OrdinalIgnoreCase))
+            {
+                AttachPartner();
+                _saveBase = IdSet.Capture(_root);
+            }
             AddRecent(_path);
             UpdateTitle();
             return true;
@@ -849,22 +871,96 @@ namespace InstantaleSaveEditor
                 Status("status.presetExported");
         }
 
-        // ワールドデータをクリーンアップする（内容は WorldCleanup）。実行後は world / 変数タブを再構築する。
+        // 開いている savedata に、書き込んでよい相方の world_data.json があるか。
+        private bool HasPartner => _worldPath != null && WorldSync.PartnerPath(_path) == _worldPath;
+
+        // 相方の world_data.json をディスクから読む。読めなければ知らせて null。
+        private JsonObject LoadPartner(string titleKey)
+        {
+            try { return Codec.Load(_worldPath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, I18n.T("msg.worldFix.loadFailed", ex.Message), I18n.T(titleKey),
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
+        }
+
+        // ワールドデータ（world_data.json）をクリーンアップする（内容は WorldCleanup）。
+        // savedata を開いているときは相方へその場で書き、開いているデータ（遊んでいるセーブ）は変えない。
+        // 相方が無ければ何もしない。world_data.json を直接開いているときは、そのモデルを書き換える（保存で反映）。
         private void CleanupWorld()
         {
             if (_root == null) { MessageBox.Show(this, I18n.T("msg.openFileFirst")); return; }
-            if (J.Obj(_root, "npcs") == null && J.Obj(_root, "story_quests") == null)
-            { MessageBox.Show(this, I18n.T("msg.cleanup.nothing")); return; }
+            bool isSave = WorldCleanup.IsSave(_root);
+            JsonObject target = _root;
+            if (isSave)
+            {
+                if (!HasPartner)
+                {
+                    string slot = WorldSync.IsSlotSavePath(_path) ? Path.GetFileName(Path.GetDirectoryName(_path)) : "{" + I18n.T("msg.cleanup.slot") + "}";
+                    MessageBox.Show(this, I18n.T("msg.cleanup.noPartner", $@"worlds\{slot}\world_data.json"), I18n.T("title.cleanup"),
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                target = LoadPartner("title.cleanup");
+                if (target == null) return;
+            }
+            else if (!ApplyAll()) return;
+            if (J.Obj(target, "npcs") == null && J.Obj(target, "story_quests") == null)
+            { MessageBox.Show(this, I18n.T("msg.cleanup.empty")); return; }
 
-            if (MessageBox.Show(this, I18n.T("msg.cleanup.confirm"), I18n.T("title.confirm"),
-                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            string name = J.Str(J.Obj(target, "world_data"), "name");
+            if (string.IsNullOrWhiteSpace(name) && isSave) name = Path.GetFileName(Path.GetDirectoryName(_worldPath));
+            // 以前の版が書き出した lang\*.json は埋め込みより優先される。意味の変わった文言は、古い説明が出ないよう新しいキーにしている。
+            var parts = new List<string> { I18n.T("msg.cleanup.confirm.world", name) };
+            if (isSave)
+            {
+                string partner = I18n.T("msg.cleanup.confirm.partner");
+                if (_settings.AutoBackupEnabled) parts.Add(partner + "\n" + I18n.T("msg.cleanup.confirm.backup"));
+                else { parts.Add(partner); parts.Add(I18n.T("worldfix.confirm.noBackup")); }
+            }
+            else parts.Add(I18n.T("msg.cleanup.confirm.open"));
+            if (WorldFix.GameRunning()) parts.Add(I18n.T("msg.cleanup.confirm.running"));
+            parts.Add(I18n.T("msg.cleanup.confirm.ask"));
+            if (MessageBox.Show(this, string.Join("\n\n", parts), I18n.T("title.confirm"), MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
 
-            var res = WorldCleanup.Run(_root);
-            _world.Bind(_root, _path);   // life_log / relationship 等の表示を更新
-            _vars.Bind(_root); _mod.Bind(_root);           // パーティの解散を反映
-            Status("status.cleaned", res.Quests, res.Npcs);
-            MessageBox.Show(this, I18n.T("msg.cleanup.done", res.Quests, res.Npcs, res.Party),
+            WorldCleanup.Result res;
+            if (isSave)
+            {
+                // 確認の間にゲームが書いた内容を潰さないよう、書く直前に読み直したものへ当てる。
+                target = LoadPartner("title.cleanup");
+                if (target == null) return;
+                res = WorldCleanup.Run(target);
+                if (!WriteWorld(target, "msg.worldFix.writeFailed", needBackup: true)) return;
+            }
+            else
+            {
+                res = WorldCleanup.Run(_root);
+                _world.Bind(_root, _path);   // life_log / relationship 等の表示を更新
+            }
+            Status(isSave ? "status.cleanedWorld" : "status.cleaned", res.Quests, res.Npcs);
+            MessageBox.Show(this, I18n.T(isSave ? "msg.cleanup.done.world" : "msg.cleanup.done.open", res.Quests, res.Npcs),
                 I18n.T("title.cleanupDone"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // NPC に残った記録と居場所の食い違いを、人と項目を選んで直す（内容は WorldFix）。
+        // 初めの対象は相方の world_data.json（画面の中からその場で書く）。開いているデータは書き換えるだけ（保存で反映）。
+        private void FixWorld()
+        {
+            if (_root == null) { MessageBox.Show(this, I18n.T("msg.openFileFirst")); return; }
+            if (J.Obj(_root, "npcs") == null)
+            { MessageBox.Show(this, I18n.T("msg.worldFix.nothing")); return; }
+            if (!ApplyAll()) return;
+
+            using var dlg = new WorldFixDialog(_root, HasPartner ? () => LoadPartner("title.worldFix") : null,
+                w => WriteWorld(w, "msg.worldFix.writeFailed", needBackup: true), _settings.AutoBackupEnabled);
+            dlg.ShowDialog(this);
+            if (!dlg.OpenDataChanged) return;
+            _world.Bind(_root, _path);
+            _vars.Bind(_root); _mod.Bind(_root);
+            Status("status.worldFixed");
         }
 
         // 全 NPC とプレイヤーの立ち絵のパス（image_src）を、手元の worlds フォルダへ張り替える（内容は ImagePathRepair）。

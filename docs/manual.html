@@ -195,7 +195,8 @@
   <tr><td>施設をインポート... <span class="badge">v10.1</span></td><td>施設パッケージ（zip）を読み込み、配置エリア・接続先を指定して現在のワールドへ取り込みます。<a href="#facilityio">詳細</a>。</td></tr>
   <tr><td>プレイヤーをNPCに... <span class="badge">v7</span></td><td>プレイヤーを NPC に変換して <code>npcs</code> へ追加、または zip として書き出します。<a href="#player2npc">詳細</a>。</td></tr>
   <tr><td>プレイヤーをプリセット化... <span class="badge">v10</span></td><td>プレイヤーをゲームのキャラ作成画面で選べるキャラクタープリセットとして出力します。<a href="#player2preset">詳細</a>。</td></tr>
-  <tr><td>ワールドデータをクリーンアップ... <span class="badge">v9</span></td><td>ストーリークエストの進行を未完了に戻し、全 NPC のログ・記憶を消して関係を初期化し、パーティを解散します。<a href="#cleanup">詳細</a>。</td></tr>
+  <tr><td>ワールドデータをクリーンアップ... <span class="badge">v9</span></td><td><code>world_data.json</code> のストーリークエストの進行を未完了に戻し、全 NPC のログ・記憶を消して関係を初期化します。<code>savedata.json</code> は変わりません。<a href="#cleanup">詳細</a>。</td></tr>
+  <tr><td>ワールドデータの修正... <span class="badge">v11.1</span></td><td>NPC に残った関係・会話の記録と、居場所の食い違いを、人と項目を選んで直します。<a href="#worldfix">詳細</a>。</td></tr>
   <tr><td>ワールドデータと突き合わせ... <span class="badge">v10.5</span></td><td>savedata.json にあって <code>world_data.json</code> に無いエリア・施設・NPC を一覧から選んで写します。<a href="#worldsync">詳細</a>。</td></tr>
   <tr><td>立ち絵のパスを張り替え <span class="badge">v10.6</span></td><td>別の PC で作られた世界で、NPC・プレイヤーの <code>image_src</code> が他人のユーザーフォルダを指したままのものを、手元の画像へ張り替えます。<a href="#image">詳細</a>。</td></tr>
   <tr><td>quest_event_logを圧縮... <span class="badge">v10.1</span></td><td>肥大化した <code>quest_event_log</code> を最新数ターン分だけ残して切り詰めます。<a href="#questlog">詳細</a>。</td></tr>
@@ -639,21 +640,54 @@
 
 <h2 id="cleanup">20. ワールドデータのクリーンアップ <span class="badge">v9</span></h2>
 <p>
-  <strong>ツール → ワールドデータをクリーンアップ</strong> から、ワールドを「遊び始める前」に近い状態へ一括で戻します。
+  <strong>ツール → ワールドデータをクリーンアップ</strong> から、ワールドデータ（<code>world_data.json</code>）を「遊び始める前」に近い状態へ一括で戻します。
   自分で作ったワールドを配布用に整えるときなどに使います。
 </p>
+<p><strong>セーブデータ（<code>savedata.json</code>）は変わりません。</strong> <span class="badge">v11.1</span></p>
+<table>
+  <tr><th>開いているファイル</th><th>クリーンアップするファイル</th><th>ファイルへの反映</th></tr>
+  <tr><td><code>savedata.json</code></td><td>対になる <code>worlds\{ワールド名}\world_data.json</code>（見つからないときは何もしません）</td><td>確認画面で OK を押したとき</td></tr>
+  <tr><td><code>world_data.json</code></td><td>開いているファイル</td><td>上書き保存したとき</td></tr>
+</table>
 <ul>
   <li>ストーリークエストの進行状況（<code>config.status</code>）を未完了（incomplete）に戻します。</li>
   <li>全 NPC の生涯ログ／現在ログ、記憶の要約（<code>memory</code>）、<code>knowledge</code> を空にします。 <span class="badge">v10.6</span></li>
   <li>全 NPC の関係（<code>relationship</code>）を初期状態（プレイヤーとの初対面のみ）に戻し、雇用の記録（<code>config.employed_price</code> など）を外します。 <span class="badge">v10.6</span></li>
-  <li>パーティ（<code>game_variables.party</code>）を解散し、仲間を雇われた場所（<code>initial_location</code>）へ戻します。 <span class="badge">v10.6</span></li>
 </ul>
-<p>実行前に確認ダイアログが表示され、処理後は変更件数（ストーリークエスト数・NPC 数・パーティから外した仲間の数）が表示されます。</p>
+<p>実行前に確認ダイアログが表示され、処理後は変更件数（ストーリークエスト数・NPC 数）が表示されます。</p>
 <div class="note">
+  NPC の居場所は変わりません。前の主人公と旅をした NPC が別の街に残っているときは、<a href="#worldfix">ワールドデータの修正</a>で戻せます。<br>
   MOD（InstantaleModLoader）が <code>state</code> フォルダに持つ世界ごとの記録はセーブの外にあるため、クリーンアップでは消えません。
 </div>
 <div class="warn">
-  この操作は<strong>元に戻せません</strong>（保存するまではファイルには反映されません）。実行前に必ずバックアップを取ってください。
+  ゲームは保存のたびに <code>world_data.json</code> も書きます。<strong>ゲームを終了してから</strong>実行してください。<br>
+  自動バックアップが ON なら、書き込む前の <code>world_data.json</code> の控えが残ります（控えが取れなかったときは、書き込む前に続けるかを確認します）。OFF のときは、実行前に自分でバックアップを取ってください。
+</div>
+
+<h3 id="worldfix">ワールドデータの修正 <span class="badge">v11.1</span></h3>
+<p>
+  <strong>ツール → ワールドデータの修正</strong> では、直す人と項目を選べます。ストーリーの進み具合は変わりません。
+  新しい主人公で始めたのに、初対面のはずの NPC が前の主人公を覚えているときや、冒険者が元の街の一覧に出てこないときに使います。
+</p>
+<table>
+  <tr><th>対象</th><th>内容</th><th>ファイルへの反映</th></tr>
+  <tr><td>ワールドデータ（<code>world_data.json</code>）</td><td>世界の元データです。次に主人公を作ると、ここからセーブが作られます。画面を開いたときは、こちらが選ばれています。</td><td>修正のボタンを押したとき（<code>world_data.json</code> を直接開いている場合は、上書き保存したとき）</td></tr>
+  <tr><td>セーブデータ（<code>savedata.json</code>）</td><td>いま遊んでいる世界です。いまの仲間（依頼などで一時的に外れている仲間も）は一覧に出ません。直すときは自分で選びます。</td><td>上書き保存したとき</td></tr>
+</table>
+<table>
+  <tr><th>項目</th><th>直すこと</th></tr>
+  <tr><td>関係</td><td>主人公への好感度・会話の回数・「同行中」「家族」などの印を初対面に戻し、雇用の記録を外します。ほかの NPC との関係は残ります。</td></tr>
+  <tr><td>会話と出来事</td><td>生涯ログ・現在ログ・記憶の記録を空にします。<code>knowledge</code>・性格・能力値・持ち物は変わりません。</td></tr>
+  <tr><td>居場所と一覧</td><td>元の場所（<code>initial_location</code>）へ戻します。冒険者は、ギルドの「冒険者達と話す」に出る街の一覧も元の街に揃えます。</td></tr>
+</table>
+<p>一覧に出るのは直す所のある人だけで、初めは何も選ばれていません。人を選ぶと、右側に今の状態と会話の記録の本文が表示されます。</p>
+<div class="note">
+  居場所が食い違っていても、正しい場合があります。別れた元の仲間は、別れた街に居て一覧は元の街のままです。
+  「旅の途中」の人（NPC の旅の MOD）は、直しても次に読み込んだときに行き先へ戻ります。
+  自分が主の施設に居る人の居場所は、直す対象になりません（冒険者の一覧だけを直します）。
+</div>
+<div class="warn">
+  ゲームは保存のたびに両方のファイルを書きます。<strong>ゲームを終了してから</strong>修正してください。
 </div>
 
 <h2 id="worldsync">21. ワールドデータとの同期 <span class="badge">v10.5</span></h2>
