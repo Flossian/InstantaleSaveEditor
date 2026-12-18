@@ -1013,22 +1013,50 @@
     "old man",
     "old woman"
   ],
-  "look_tags": [
-    "long wavy hair",
+  "look_hair_male": [
     "short brown hair",
+    "short black hair",
+    "cropped grey hair",
     "silver hair",
+    "tousled red hair",
+    "slicked-back hair"
+  ],
+  "look_hair_female": [
+    "long wavy hair",
     "braided hair",
+    "silver hair",
+    "short brown hair",
+    "long black hair",
+    "tied-up auburn hair"
+  ],
+  "look_eyes": [
     "deep blue eyes",
     "sharp green eyes",
-    "warm smile",
     "tired eyes",
+    "amber eyes",
+    "dark brown eyes"
+  ],
+  "look_clothes_male": [
+    "leather apron",
+    "worn cloak",
+    "fine coat",
+    "simple linen tunic",
+    "padded vest"
+  ],
+  "look_clothes_female": [
     "leather apron",
     "simple linen dress",
     "worn cloak",
     "fine coat",
+    "embroidered blouse"
+  ],
+  "look_features": [
+    "warm smile",
     "calloused hands",
     "round spectacles",
     "soft lighting",
-    "weathered face"
+    "weathered face",
+    "freckles",
+    "stern expression"
   ]
 }

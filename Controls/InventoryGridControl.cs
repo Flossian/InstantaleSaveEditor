@@ -25,7 +25,16 @@ namespace InstantaleSaveEditor
         private readonly Dictionary<string, Image> _imgCache = new(StringComparer.Ordinal);
 
         // セル占有マップ。_occ[col,row] = そのセルを占有するアイテムID（無ければ null）。
+        // 行は枠（_rows）の下に、枠に入りきらない位置なしの品を並べる行（_overflowRows）を足した数だけある。
         private string[,] _occ;
+
+        // 位置（grid_pos）をまだ持たない品の、表示だけの仮の位置（画面座標。y は上から）。RebuildOccupancy で決める。
+        // ゲームは店の品を位置なしで作り、売買の画面を開いたときに棚の空きへ置く（位置のある品を先に置き、残りを持ち物の順に
+        // 上の段から・段の中は左から）。同じ順で空きマスに並べて見せ、入りきらない分は枠の下の行に出す。
+        // データの grid_pos は、利用者が動かすまで書かない。
+        private readonly Dictionary<string, Point> _virtual = new(StringComparer.Ordinal);
+        private int _overflowRows;                 // 枠の下に足した、入りきらない品の行数
+        private int TotalRows => _rows + _overflowRows;
 
         // 状態
         private string _selectedId;                // 単一選択中のアイテム（追加/削除/編集ボタンの対象）
@@ -119,9 +128,18 @@ namespace InstantaleSaveEditor
 
             RebuildOccupancy();
             ComputeImagesUnavailable();
-            Size = new Size(_cols * CellSize + 1, _rows * CellSize + 1);
             Invalidate();
         }
+
+        // 位置（grid_pos）を持つか。装備欄の位置（PositionOverride）で置く品も持つとみなす。
+        private bool HasPos(string id)
+        {
+            if (PositionOverride?.Invoke(id) is Point) return true;
+            return J.Arr(_inv?[id] as JsonObject, "grid_pos") is { Count: >= 2 };
+        }
+
+        // 位置なしの品を表示の上で置いているか（ツールチップの注記に使う）。
+        private bool IsUnplaced(string id) => _virtual.ContainsKey(id);
 
         // 画像表示の可否を判定する。image_src を持つアイテムがあるのに解決できないものが
         // 1つでもあれば true（アセット先未設定・ファイル欠落の双方を含む）。
@@ -136,16 +154,58 @@ namespace InstantaleSaveEditor
         }
 
         // データから占有マップを作り直す（クランプ後の範囲で埋める。重複は後勝ち＝描画は別途全件行う）。
+        // 位置なしの品は、位置のある品を置いた後に、持ち物の順で画面の左上から空きマスへ仮に置く（ゲームの棚と同じ順）。
+        // 入りきらない品は枠の下に足した行へ並べる。大きさ（Size）も行数に合わせる。
         private void RebuildOccupancy()
         {
-            _occ = new string[_cols, _rows];
-            foreach (var id in VisibleIds())
+            _virtual.Clear();
+            var placed = new List<string>();
+            var unplaced = new List<string>();
+            foreach (var id in VisibleIds()) (HasPos(id) ? placed : unplaced).Add(id);
+
+            // 枠の下の行は、入りきらない品の高さの合計を超えない。
+            int spare = 0;
+            foreach (var id in unplaced) spare += Math.Min(RawSize(id).h, _rows);
+            var occ = new string[_cols, _rows + spare];
+            foreach (var id in placed)
             {
                 var (x, y, w, h) = CellRect(id);
                 for (int cx = x; cx < x + w && cx < _cols; cx++)
                     for (int cy = y; cy < y + h && cy < _rows; cy++)
-                        if (cx >= 0 && cy >= 0) _occ[cx, cy] = id;
+                        if (cx >= 0 && cy >= 0) occ[cx, cy] = id;
             }
+
+            int used = _rows;   // 枠の下の行を含めて使っている行数
+            foreach (var id in unplaced)
+            {
+                var (rw, rh) = RawSize(id);
+                int w = Math.Min(rw, _cols), h = Math.Min(rh, _rows);
+                // まず枠の中、無ければ枠の下の行（枠の中へはみ出して置かない）。
+                Point? at = FreeCell(occ, w, h, 0, _rows) ?? FreeCell(occ, w, h, _rows, _rows + spare);
+                if (at is not Point p) continue;   // 起きない（spare は高さの合計）
+                _virtual[id] = p;
+                for (int cx = p.X; cx < p.X + w; cx++)
+                    for (int cy = p.Y; cy < p.Y + h; cy++) occ[cx, cy] = id;
+                used = Math.Max(used, p.Y + h);
+            }
+            _overflowRows = used - _rows;
+            _occ = occ;
+            Size = new Size(_cols * CellSize + 1, TotalRows * CellSize + 1);
+        }
+
+        // occ の行 top..bottom-1 の中で、w×h が収まる最初の空き（上の段から・段の中は左から）。無ければ null。
+        private Point? FreeCell(string[,] occ, int w, int h, int top, int bottom)
+        {
+            for (int sy = top; sy + h <= bottom; sy++)
+                for (int sx = 0; sx + w <= _cols; sx++)
+                {
+                    bool free = true;
+                    for (int cx = sx; cx < sx + w && free; cx++)
+                        for (int cy = sy; cy < sy + h && free; cy++)
+                            if (occ[cx, cy] != null) free = false;
+                    if (free) return new Point(sx, sy);
+                }
+            return null;
         }
 
         // アイテムの占有セル範囲（グリッド内にクランプ済み）。x=列,y=行,w=幅,h=高さ（いずれも最低1）。
@@ -166,6 +226,9 @@ namespace InstantaleSaveEditor
                 w = Math.Min(w, _cols); h = Math.Min(h, _rows);
                 return (Math.Clamp(at.X, 0, Math.Max(0, _cols - w)), Math.Clamp(at.Y, 0, Math.Max(0, _rows - h)), w, h);
             }
+            // 位置なしの品は表示だけの仮の位置（画面座標。枠の下の行のこともある）。
+            if (_virtual.TryGetValue(id, out var v))
+                return (v.X, v.Y, Math.Min(w, _cols), Math.Min(h, _rows));
             var gp = J.Arr(o, "grid_pos");
             int x = 0, y = 0;
             if (gp != null && gp.Count >= 2)
@@ -215,12 +278,22 @@ namespace InstantaleSaveEditor
             g.Clear(BackColor);
             if (_inv == null) return;
 
+            // 枠の下の行（位置なしで枠に入りきらない品の置き場）。斜線で塗り、枠との境を太く引く。
+            if (_overflowRows > 0)
+            {
+                using var hatch = new HatchBrush(HatchStyle.BackwardDiagonal, Color.FromArgb(70, 70, 70), BackColor);
+                g.FillRectangle(hatch, 0, _rows * CellSize, _cols * CellSize, _overflowRows * CellSize);
+            }
+
             // グリッド線。
             using (var pen = new Pen(Color.FromArgb(90, 90, 90)))
             {
-                for (int c = 0; c <= _cols; c++) g.DrawLine(pen, c * CellSize, 0, c * CellSize, _rows * CellSize);
-                for (int r = 0; r <= _rows; r++) g.DrawLine(pen, 0, r * CellSize, _cols * CellSize, r * CellSize);
+                for (int c = 0; c <= _cols; c++) g.DrawLine(pen, c * CellSize, 0, c * CellSize, TotalRows * CellSize);
+                for (int r = 0; r <= TotalRows; r++) g.DrawLine(pen, 0, r * CellSize, _cols * CellSize, r * CellSize);
             }
+            if (_overflowRows > 0)
+                using (var edge = new Pen(Color.Orange, 3))
+                    g.DrawLine(edge, 0, _rows * CellSize, _cols * CellSize, _rows * CellSize);
 
             // 枠（装備欄の部位）。枠の外のマスは暗く塗り、枠線と名前を描く。
             if (Regions != null)
@@ -290,7 +363,8 @@ namespace InstantaleSaveEditor
             if (img != null) DrawImageFit(g, img, rect, 1f);
             else DrawPlaceholder(g, id, rect, 1f);
 
-            using var pen = new Pen(border, 2);
+            // 位置なしで仮に置いた品は破線の枠にする（ゲームが棚を開くまで、この位置はデータに無い）。
+            using var pen = new Pen(border, 2) { DashStyle = IsUnplaced(id) ? DashStyle.Dash : DashStyle.Solid };
             g.DrawRectangle(pen, rect);
 
             DrawIdTag(g, id, rect);
@@ -375,23 +449,29 @@ namespace InstantaleSaveEditor
 
         // ---------------- ヒットテスト ----------------
         // クライアント座標→セル。範囲外は (-1,-1)。
+        // 枠の下の行（位置なしの品の置き場）は含めない（落とし先にならない）。
         private Point CellAt(Point p)
         {
+            if (p.X < 0 || p.Y < 0) return new Point(-1, -1);
             int c = p.X / CellSize, r = p.Y / CellSize;
-            if (c < 0 || c >= _cols || r < 0 || r >= _rows) return new Point(-1, -1);
+            if (c >= _cols || r >= _rows) return new Point(-1, -1);
             return new Point(c, r);
         }
 
         // スクリーン座標→セル。範囲外は (-1,-1)。他のグリッドから落とされた位置を調べるのに使う。
         public Point CellAtScreen(Point screen) => CellAt(PointToClient(screen));
 
-        // クライアント座標→アイテムID（無ければ null）。
+        // クライアント座標→アイテムID（無ければ null）。枠の下の行の品も拾う（選択・編集・ドラッグできるように）。
         private string ItemAt(Point p)
         {
-            var cell = CellAt(p);
-            if (cell.X < 0) return null;
-            return _occ[cell.X, cell.Y];
+            if (p.X < 0 || p.Y < 0 || _occ == null) return null;
+            int c = p.X / CellSize, r = p.Y / CellSize;
+            if (c >= _cols || r >= TotalRows || r >= _occ.GetLength(1)) return null;
+            return _occ[c, r];
         }
+
+        // 落とした位置が枠の下の行（位置なしの品の置き場）か。そこへは置けないので、元へ戻す。
+        private bool InOverflow(Point p) => _overflowRows > 0 && p.Y >= _rows * CellSize;
 
         // ---------------- マウス操作 ----------------
         protected override void OnMouseDown(MouseEventArgs e)
@@ -498,7 +578,7 @@ namespace InstantaleSaveEditor
             int ty = (int)Math.Round((double)(_mousePos.Y - _dragOffset.Y) / CellSize);
             tx = Math.Clamp(tx, 0, Math.Max(0, _cols - w));
             ty = Math.Clamp(ty, 0, Math.Max(0, _rows - h));
-            return (tx, ty, DropValid(tx, ty));
+            return (tx, ty, !InOverflow(_mousePos) && DropValid(tx, ty));
         }
 
         // (tx,ty) へのドロップが成立するか（移動=空き、または入れ替え可能）を判定する。ハイライト色に使う。
@@ -507,14 +587,27 @@ namespace InstantaleSaveEditor
             var (xa, ya, _, _) = CellRect(_dragId);
             var occupy = OverlapAt(_dragId, tx, ty);
             if (occupy.Count == 0) return true;                                  // 空き → 移動可
-            if (occupy.Count == 1) return CanPlaceExcluding(occupy[0], xa, ya, _dragId);  // 1個 → 入れ替え可否
+            if (occupy.Count == 1) return SwapValid(occupy[0], xa, ya, tx, ty);  // 1個 → 入れ替え可否
             return false;                                                        // 2個以上 → 不可
+        }
+
+        // 入れ替えが成立するか。相手 B を自分 A の元の場所 (xa,ya) に置けて、かつ B の移動先と A の移動先 (tx,ty) が重ならないこと
+        //（隣の品へ1マスだけずらすと、B が A の元の場所へ移っても A の新しい場所と重なる）。
+        private bool SwapValid(string bId, int xa, int ya, int tx, int ty)
+        {
+            if (!CanPlaceExcluding(bId, xa, ya, _dragId)) return false;
+            var (aw, ah) = RawSize(_dragId);
+            var (bw, bh) = RawSize(bId);
+            var a = new Rectangle(tx, ty, Math.Min(aw, _cols), Math.Min(ah, _rows));
+            var b = new Rectangle(xa, ya, Math.Min(bw, _cols), Math.Min(bh, _rows));
+            return !a.IntersectsWith(b);
         }
 
         // ドロップ確定処理（移動 or 入れ替え or スナップバック）。
         private void PerformDrop()
         {
             if (_dragId == null || _inv?[_dragId] is not JsonObject a) return;
+            if (InOverflow(_mousePos)) return;   // 枠の下の行で離した → 元へ戻す（そこはデータ上の位置ではない）
             var (xa, ya, _, _) = CellRect(_dragId);
             var (rw, rh) = RawSize(_dragId);
             int w = Math.Min(rw, _cols), h = Math.Min(rh, _rows);
@@ -523,20 +616,24 @@ namespace InstantaleSaveEditor
             int ty = (int)Math.Round((double)(_mousePos.Y - _dragOffset.Y) / CellSize);
             tx = Math.Clamp(tx, 0, Math.Max(0, _cols - w));
             ty = Math.Clamp(ty, 0, Math.Max(0, _rows - h));
-            if (tx == xa && ty == ya) return;   // 同じ位置=何もしない
-
             // ドロップ先 footprint に重なる A 以外のアイテム集合。
             var occupy = OverlapAt(_dragId, tx, ty);
+            if (tx == xa && ty == ya)
+            {
+                // 同じ見た目の場所。grid_pos が枠の外にあって表示だけ枠内へ丸めていた品は、見えている位置へ書き直す。
+                if (occupy.Count == 0 && !PosMatches(_dragId, tx, ty)) SetPos(_dragId, tx, ty);
+                return;
+            }
             if (occupy.Count == 0)
             {
                 SetPos(_dragId, tx, ty);   // 空き → 移動
             }
             else if (occupy.Count == 1)
             {
-                // 入れ替え試行: B を A の元位置に置けるか（A を除いた占有で検証）。
+                // 入れ替え試行: B を A の元位置に置けて、A の新しい位置と重ならないか（A を除いた占有で検証）。
                 string bId = occupy[0];
                 if (_inv[bId] is not JsonObject) return;
-                if (CanPlaceExcluding(bId, xa, ya, _dragId))
+                if (SwapValid(bId, xa, ya, tx, ty))
                 {
                     SetPos(_dragId, tx, ty);
                     SetPos(bId, xa, ya);
@@ -587,12 +684,26 @@ namespace InstantaleSaveEditor
             o["grid_pos"] = new JsonArray(sx, modelY);
         }
 
+        // id の grid_pos が、画面座標 (sx,sy) へ SetPos したときと同じ値か。
+        private bool PosMatches(string id, int sx, int sy)
+        {
+            var gp = J.Arr(_inv?[id] as JsonObject, "grid_pos");
+            if (gp == null || gp.Count < 2) return false;
+            var (_, rh) = RawSize(id);
+            int h = Math.Min(rh, _rows);
+            return ParseInt(gp[0]) == sx && ParseInt(gp[1]) == Math.Max(0, _rows - h - sy);
+        }
+
         // ---------------- ツールチップ ----------------
         private void ShowTip(string id, Point at)
         {
             if (_inv?[id] is not JsonObject o) return;
             _tip ??= new InvTooltip();
-            _tip.SetContent(TipTitle(o, id), TipBody(o));
+            string body = TipBody(o);
+            // 位置なしの品は、仮に置いた位置であることを添える（枠の下の行なら、ゲームの棚には入りきらない分）。
+            if (IsUnplaced(id))
+                body = I18n.T(_virtual[id].Y >= _rows ? "inv.unplacedOverflowTip" : "inv.unplacedTip") + (body.Length > 0 ? "\n\n" + body : "");
+            _tip.SetContent(TipTitle(o, id), body);
             MoveTip(at);
             if (!_tip.Visible) _tip.Show(this);
         }
@@ -620,11 +731,11 @@ namespace InstantaleSaveEditor
             string rarity = J.Str(o, "rarity");
             if (!string.IsNullOrEmpty(rarity)) sb.AppendLine("rarity: " + rarity);
 
-            // 主要属性（攻撃力・防御力・売価があれば）。
+            // 主要属性（攻撃力・防御力・売価があれば）。ゲームは鍵をワールドの言語で書くため、どの言語の綴りでも読み、品に在る綴りで出す。
             var attrs = J.Obj(o, "attributes");
             if (attrs != null)
-                foreach (var key in new[] { "攻撃力", "防御力", "売価" })
-                    if (attrs.ContainsKey(key)) sb.AppendLine($"{key}: {attrs[key]}");
+                foreach (var ja in new[] { "攻撃力", "防御力", "売価" })
+                    if (GameText.AttrKey(attrs, ja) is string key) sb.AppendLine($"{key}: {attrs[key]}");
 
             string desc = J.Str(o, "description");
             if (!string.IsNullOrEmpty(desc)) { sb.AppendLine(); sb.Append(desc); }
@@ -1031,9 +1142,17 @@ namespace InstantaleSaveEditor
             return view;
         }
 
-        // スクリーン座標がグリッド c のクライアント領域内かどうか（外部ドロップの移動先判定）。
+        // スクリーン座標がグリッド c の見えている部分の上かどうか（外部ドロップの移動先判定）。
+        // グリッドはスクロール枠に載っていて、枠に隠れた部分もクライアント領域に入る。グリッドだけを見ると、
+        // 倉庫の枠の下（装備欄や生涯ログのあたり）で離した品が、隠れた倉庫の下半分へ入ってしまう。
+        // そこで、載せている枠（親をたどってすべて）の見えている範囲にも入っているかを見る。
         private static bool Over(InventoryGridControl c, Point screenPt)
-            => c.ClientRectangle.Contains(c.PointToClient(screenPt));
+        {
+            if (!c.Visible || !c.ClientRectangle.Contains(c.PointToClient(screenPt))) return false;
+            for (Control p = c.Parent; p != null; p = p.Parent)
+                if (!p.ClientRectangle.Contains(p.PointToClient(screenPt))) return false;
+            return true;
+        }
 
         // inventory 辞書をバインドして表示を作り直す。倉庫有効時は個別/共有の両倉庫も読み込んで表示する。
         // worldName/charName は個別倉庫（item\{world}\{char}）の場所決定に使う（倉庫無効時は無視）。
@@ -1045,14 +1164,59 @@ namespace InstantaleSaveEditor
             _equip.Bind(inventory);
             if (_warehouse)
             {
-                _charWh = new ItemWarehouse(ItemWarehouse.CharDir(worldName, charName));
-                _charWh.EnsureLoaded();
+                _charWh = OpenCharWarehouse(worldName, charName);
                 ItemWarehouse.Shared.EnsureLoaded();
-                _whChar.Bind(_charWh.Items);
-                _whShared.Bind(ItemWarehouse.Shared.Items);
+                BindWarehouses();
             }
             UpdateWarning();
             UpdateButtons();
+        }
+
+        // 個別倉庫を開く。主人公の名前を変えると倉庫の場所（item\{ワールド}\{名前}）も変わり、前の名前の倉庫の品が
+        // 画面から見えなくなる。今の名前の倉庫が空で、同じワールドに品のある別の名前の倉庫が1つだけあれば、移すかを尋ねる。
+        // それ以外（今の倉庫にも品がある・候補が複数）は、残っていることだけを知らせる。どちらもこの起動中に1回だけ。
+        private static readonly HashSet<string> _warehouseAsked = new(StringComparer.OrdinalIgnoreCase);
+        private ItemWarehouse OpenCharWarehouse(string worldName, string charName)
+        {
+            string dir = ItemWarehouse.CharDir(worldName, charName);
+            try { OfferOldWarehouse(dir); }
+            catch { /* 尋ねられなくても倉庫は開く */ }
+            var wh = new ItemWarehouse(dir);
+            wh.EnsureLoaded();
+            return wh;
+        }
+
+        private void OfferOldWarehouse(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return;
+            var others = ItemWarehouse.OtherCharDirs(dir);
+            if (others.Count == 0) return;
+            string key = dir + "|" + string.Join("|", others.Select(o => o.dir));
+            if (!_warehouseAsked.Add(key)) return;
+            string here = Path.GetFileName(dir);
+            if (others.Count == 1 && ItemWarehouse.ZipCount(dir) == 0 && !ItemWarehouse.HasPendingIn(others[0].dir))
+            {
+                var (from, count) = others[0];
+                if (MessageBox.Show(FindForm(), I18n.T("msg.warehouse.moveOld", Path.GetFileName(from), count, here, from),
+                        I18n.T("title.confirm"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                try { ItemWarehouse.MoveCharDir(from, dir); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(FindForm(), I18n.T("msg.warehouse.moveFailed") + "\n" + ex.Message, I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return;
+            }
+            string list = string.Join("\n", others.Select(o => $"- {Path.GetFileName(o.dir)} ({o.count})"));
+            Notice(I18n.T("msg.warehouse.oldRemains", here, list, Path.GetDirectoryName(dir)));
+        }
+
+        // 倉庫グリッドを作り直す。倉庫は満杯になると行を足すので、寸法も倉庫の今の行数に合わせる。
+        private void BindWarehouses()
+        {
+            _whChar.GridSizeOverride = new Size(ItemWarehouse.Cols, _charWh?.GridRows ?? ItemWarehouse.Rows);
+            _whChar.Bind(_charWh?.Items);
+            _whShared.GridSizeOverride = new Size(ItemWarehouse.Cols, ItemWarehouse.Shared.GridRows);
+            _whShared.Bind(ItemWarehouse.Shared.Items);
         }
 
         // 全グリッドを作り直し、ボタンの有効状態を更新し、変更を通知する（倉庫有効時のみ）。
@@ -1061,8 +1225,7 @@ namespace InstantaleSaveEditor
             RefreshEquipped();
             _grid.Bind(_inv);
             _equip.Bind(_inv);
-            _whChar.Bind(_charWh?.Items);
-            _whShared.Bind(ItemWarehouse.Shared.Items);
+            BindWarehouses();
             UpdateWarning();
             UpdateButtons();
             InventoryChanged?.Invoke();
@@ -1101,7 +1264,7 @@ namespace InstantaleSaveEditor
         private void SaveToWarehouse(string id, ItemWarehouse wh)
         {
             if (_inv == null || id == null || wh == null || !wh.Available || _inv[id] is not JsonObject item) return;
-            try { wh.Add(item, Settings.Current?.GameAssetRoot ?? ""); }
+            try { wh.Add(item); }
             catch (Exception ex)
             {
                 MessageBox.Show(I18n.T("msg.warehouseSaveFailed") + "\n" + ex.Message, I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1111,10 +1274,12 @@ namespace InstantaleSaveEditor
             ReloadAll();
         }
 
-        // 指定倉庫のアイテムをこのインベントリへ移す（倉庫から取り出し＝zip 削除・画像復元し、新 item ID で追加）。
+        // 指定倉庫のアイテムをこのインベントリへ移す（倉庫から取り出し＝画像復元し、新 item ID で追加。zip は保存時に消える）。
         private void RetrieveFromWarehouse(string id, ItemWarehouse wh)
         {
-            if (_inv == null || id == null || wh == null) return;
+            if (_inv == null || id == null || wh == null || wh.Items[id] is not JsonObject stored) return;
+            // 置き場所を先に決める。所持品に空きが無ければ取り出さない（左上へ重ねると下の品が見えなくなる）。
+            if (FreeSlotFor(stored) is not JsonArray pos) return;
             string assetRoot = Settings.Current?.GameAssetRoot ?? "";
             JsonObject item;
             try { item = wh.TakeOut(id, assetRoot); }
@@ -1126,11 +1291,7 @@ namespace InstantaleSaveEditor
             if (item == null) return;
 
             string newId = NewId();
-            int cols = Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4);
-            int rows = Math.Max(1, Settings.Current?.InventoryGridRows ?? 6);
-            int w = Math.Max(1, (int)J.Int(item, "width_slots", 1));
-            int h = Math.Max(1, (int)J.Int(item, "height_slots", 1));
-            item["grid_pos"] = ItemPortability.FindFreeGridPosTopLeft(PlacementView(), w, h, cols, rows);
+            item["grid_pos"] = pos;
             _inv[newId] = item;
             ReloadAll();
         }
@@ -1138,30 +1299,106 @@ namespace InstantaleSaveEditor
         // グリッドの画像解決状況に応じて警告ラベルの表示/文言を更新する。
         private void UpdateWarning()
         {
-            _warn.Text = I18n.T("inv.imageUnavailable");
+            // 探し先が1つも無いときと、探し先はあるが一部の画像が見つからないときで案内を分ける。
+            _warn.Text = I18n.T(ModLoaderLink.AssetRoots().Count == 0 ? "inv.imageNoRoots" : "inv.imageMissing");
             _warn.Visible = _grid.ImagesUnavailable;
         }
 
+        // 所持品で item の大きさが入る空き（画面の左上から詰める。返り値は grid_pos）。無ければ知らせて null。
+        // 満杯のときに左上へ重ねて置くと、下の品が見えなくなるため、追加・取り出し・インポートは止める。
+        private JsonArray FreeSlotFor(JsonObject item)
+        {
+            int cols = Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4);
+            int rows = Math.Max(1, Settings.Current?.InventoryGridRows ?? 6);
+            int w = Math.Max(1, (int)J.Int(item, "width_slots", 1));
+            int h = Math.Max(1, (int)J.Int(item, "height_slots", 1));
+            if (ItemPortability.TryFindFreeGridPosTopLeft(PlacementView(), w, h, cols, rows) is JsonArray pos) return pos;
+            Notice(I18n.T("msg.inv.noSpace", J.Str(item, "name", "?"), Math.Min(w, cols), Math.Min(h, rows)));
+            return null;
+        }
+
         // 新規アイテム（1×1 のテンプレ雛形）を空き位置へ追加する。
-        // grid_pos を設定せずに保存するとゲーム側が読めず落ちるため、必ず空き位置を割り当てる。
+        // grid_pos を設定せずに保存するとゲーム側が読めず落ちるため、必ず空き位置を割り当てる（空きが無ければ足さない）。
         private void AddItem()
         {
             if (_inv == null) return;
-            var item = NewItemTemplate();
-            int cols = Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4);
-            int rows = Math.Max(1, Settings.Current?.InventoryGridRows ?? 6);
-            item["grid_pos"] = ItemPortability.FindFreeGridPosTopLeft(PlacementView(), 1, 1, cols, rows);
+            var item = NewItemTemplate(GameText.LanguageOf(SaveRootProvider?.Invoke()));
+            if (FreeSlotFor(item) is not JsonArray pos) return;
+            item["grid_pos"] = pos;
             _inv[NewId()] = item;
             Reload();
         }
 
         // 指定アイテムを ItemEditDialog（複製を編集し OK 時のみ反映）で編集する。
+        // 能力値の鍵はワールドの言語の綴りで書く（ゲームと同じ）。
         private void EditItem(string id)
         {
             if (_inv == null || id == null || _inv[id] is not JsonObject item) return;
-            using var dlg = new ItemEditDialog(id, item);
-            dlg.ShowDialog(FindForm());
+            using var dlg = new ItemEditDialog(id, item, GameText.LanguageOf(SaveRootProvider?.Invoke()));
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK) FitAfterEdit(id, item);
             Reload();
+        }
+
+        // 編集で大きさや位置が変わった品が所持品の枠からはみ出す・他の品と重なるなら、空きへ置き直す。
+        // 表示は枠内へ丸めて描くため、はみ出した grid_pos が見た目では分からないまま保存されるのを防ぐ。
+        // 空きが無ければ知らせ、少なくとも枠の中へ収める（枠より大きい品は収められないので知らせるだけ）。
+        // 装備欄の品は grid_pos が装備欄の座標なので見ない。
+        private void FitAfterEdit(string id, JsonObject item)
+        {
+            if (_equipped.ContainsKey(id)) return;
+            int cols = Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4);
+            int rows = Math.Max(1, Settings.Current?.InventoryGridRows ?? 6);
+            int w = Math.Max(1, (int)J.Int(item, "width_slots", 1));
+            int h = Math.Max(1, (int)J.Int(item, "height_slots", 1));
+            string name = J.Str(item, "name", id);
+            if (w > cols || h > rows) { Notice(I18n.T("msg.item.tooBigForGrid", name, w, h, cols, rows)); return; }
+            var others = new JsonObject();
+            foreach (var kv in PlacementView() ?? new JsonObject())
+                if (kv.Key != id) others[kv.Key] = kv.Value?.DeepClone();
+            var gp = J.Arr(item, "grid_pos");
+            // 位置なしの品（店の品など）は位置を書かない。ゲームが棚を開くときに空きへ置き、エディタも表示の上で仮に並べる。
+            if (gp == null || gp.Count < 2) return;
+            int x = GridNum(gp[0]);
+            int y = GridNum(gp[1]);
+            bool inside = x >= 0 && y >= 0 && x + w <= cols && y + h <= rows;
+            if (inside && !Overlaps(others, x, y, w, h, cols, rows)) return;
+            if (ItemPortability.TryFindFreeGridPosTopLeft(others, w, h, cols, rows) is JsonArray free)
+            {
+                item["grid_pos"] = free;
+                return;
+            }
+            // 空きが無い。枠の外だけは避ける（重なりは残る）。
+            if (!inside) item["grid_pos"] = new JsonArray(Math.Clamp(x, 0, cols - w), Math.Clamp(y, 0, rows - h));
+            Notice(I18n.T("msg.item.noSpaceAfterEdit", name, w, h));
+        }
+
+        // grid_pos の要素を整数で読む（読み込んだ値は long、こちらで書いた値は int で入っている）。
+        private static int GridNum(JsonNode n)
+        {
+            if (n is not JsonValue v) return 0;
+            if (v.TryGetValue<long>(out long l)) return (int)l;
+            if (v.TryGetValue<int>(out int i)) return i;
+            if (v.TryGetValue<double>(out double d)) return (int)d;
+            return 0;
+        }
+
+        // モデル座標 (x,y) の w×h が、others の品のどれかと重なるか（others の品の位置は表示と同じく枠内へ丸めて見る）。
+        private static bool Overlaps(JsonObject others, int x, int y, int w, int h, int cols, int rows)
+        {
+            var me = new Rectangle(x, y, w, h);
+            foreach (var kv in others)
+            {
+                if (kv.Value is not JsonObject o) continue;
+                int ow = Math.Min(cols, Math.Max(1, (int)J.Int(o, "width_slots", 1)));
+                int oh = Math.Min(rows, Math.Max(1, (int)J.Int(o, "height_slots", 1)));
+                var gp = J.Arr(o, "grid_pos");
+                if (gp == null || gp.Count < 2) continue;   // 位置なしの品はマスを占めない（ゲームが残りの空きへ置く）
+                int ox = GridNum(gp[0]), oy = GridNum(gp[1]);
+                ox = Math.Clamp(ox, 0, Math.Max(0, cols - ow));
+                oy = Math.Clamp(oy, 0, Math.Max(0, rows - oh));
+                if (me.IntersectsWith(new Rectangle(ox, oy, ow, oh))) return true;
+            }
+            return false;
         }
 
         // 選択中のアイテムを確認の上インベントリから削除する。
@@ -1187,7 +1424,7 @@ namespace InstantaleSaveEditor
                 FileName = SafeFileName(name) + ".zip",
             };
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
-            try { ItemPortability.Export(item, Settings.Current?.GameAssetRoot ?? "", id, dlg.FileName); }
+            try { ItemPortability.Export(item, id, dlg.FileName); }
             catch (Exception ex)
             {
                 MessageBox.Show(I18n.T("msg.exportFailed") + "\n" + ex.Message, I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1215,18 +1452,17 @@ namespace InstantaleSaveEditor
                 return;
             }
 
+            var item = pkg.Item;
+            // 追加・倉庫取り出しと同じく画面の左上から詰める（zip インポートだけ下に置かれるのを防ぐ）。
+            // 空きが無ければ取り込まない（画像も置かない）。
+            if (FreeSlotFor(item) is not JsonArray pos) return;
+
             // 画像を GameAssetRoot 配下へ復元（既存なら触らない）。失敗しても取り込み自体は続行する。
             string assetRoot = Settings.Current?.GameAssetRoot ?? "";
             try { ItemPortability.PlaceImage(assetRoot, pkg.ImageRelPath, pkg.ImageBytes); } catch { }
 
-            var item = pkg.Item;
             string newId = NewId();
-            int cols = Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4);
-            int rows = Math.Max(1, Settings.Current?.InventoryGridRows ?? 6);
-            int w = Math.Max(1, (int)J.Int(item, "width_slots", 1));
-            int h = Math.Max(1, (int)J.Int(item, "height_slots", 1));
-            // 追加・倉庫取り出しと同じく画面の左上から詰める（zip インポートだけ下に置かれるのを防ぐ）。
-            item["grid_pos"] = ItemPortability.FindFreeGridPosTopLeft(PlacementView(), w, h, cols, rows);
+            item["grid_pos"] = pos;
 
             _inv[newId] = item;
             Reload();
@@ -1343,12 +1579,14 @@ namespace InstantaleSaveEditor
         // 新規アイテムのテンプレ（実アイテムと同じキー順。1×1で開始）。
         // item_detail は "treasure" を既定とし、attributes を type のスキーマ（ステータスキー=0）へ、
         // image_src を item_detail 該当フォルダの先頭画像へ初期化する。
-        public static JsonObject NewItemTemplate()
+        // 能力値の鍵（候補は日本語の原文）は lang（ワールドの言語）の綴りで書く。
+        public static JsonObject NewItemTemplate(string lang = "ja")
         {
             const string type = "material";
             const string detail = "treasure";
             var attrs = new JsonObject { ["item_detail"] = detail };
-            foreach (var k in FieldOptions.Get("attributes." + type)) attrs[k] = 0L;
+            foreach (var k in FieldOptions.Get("attributes." + type))
+                attrs[GameText.Tr(GameText.AttrSource(k) ?? k, lang)] = 0L;
             string image = ImagePickerDialog.LowestImageForDetail(Settings.Current?.GameAssetRoot ?? "", detail);
             return new()
             {
@@ -1380,10 +1618,12 @@ namespace InstantaleSaveEditor
         private static readonly string[] Rarities =
         { "common", "rare", "magical", "epic", "legendary", "mythic" };
 
-        public ItemEditDialog(string id, JsonObject item)
+        // lang: ワールドの言語（GameText.LanguageOf）。種別を変えて能力値を作り替えるとき、鍵をこの言語の綴りで書く。
+        public ItemEditDialog(string id, JsonObject item, string lang = "ja")
         {
             _item = item;
             _work = (JsonObject)item.DeepClone();
+            _form.GameLanguage = lang ?? "ja";
             Text = I18n.T("title.editField", id);
             Width = 560; Height = 660;
             StartPosition = FormStartPosition.CenterParent;
@@ -1438,9 +1678,11 @@ namespace InstantaleSaveEditor
             SyncNote();
 
             var typeCombo = _form.GetCombo("item_type");
+            Action applySchema = null;
             if (typeCombo != null)
             {
                 string lastType = J.Str(_work, "item_type");
+                applySchema = ApplySchema;
                 void ApplySchema()
                 {
                     string t = typeCombo.Text.Trim();
@@ -1458,6 +1700,8 @@ namespace InstantaleSaveEditor
             var cancel = new Button { Text = I18n.T("btn.cancel"), Dock = DockStyle.Right, Width = 90, DialogResult = DialogResult.Cancel };
             ok.Click += (_, _) =>
             {
+                // 種別を打って Enter で OK した場合は欄を離れていないので、ここで種別の変更を確定（能力値の作り替え）してから書き戻す。
+                applySchema?.Invoke();
                 if (!_form.Apply()) { DialogResult = DialogResult.None; return; }
                 // 複製の内容を元アイテムへ書き戻す（同一インスタンスを保ったまま中身だけ差し替える）。
                 _item.Clear();
@@ -1604,14 +1848,20 @@ namespace InstantaleSaveEditor
             int sel = 0;
             if (!string.IsNullOrEmpty(_preselect))
             {
-                try
+                // 今の画像のフォルダを、どれかの置き場から見た品種フォルダ名にする（ゲーム導入先が空で MOD の置き場しか無くても選べるように）。
+                var places = _dirs.Count > 0 ? _dirs : new List<(string root, string itemsDir)> { (_assetRoot, _itemsRoot) };
+                foreach (var (root, items) in places)
                 {
-                    string curDir = Path.GetDirectoryName(Path.Combine(_assetRoot, _preselect.Replace('/', Path.DirectorySeparatorChar))) ?? "";
-                    string curRel = Path.GetRelativePath(_itemsRoot, curDir).Replace('\\', '/');
-                    int idx = _folders.Items.IndexOf(curRel);
-                    if (idx >= 0) sel = idx;
+                    try
+                    {
+                        if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(items)) continue;
+                        string curDir = Path.GetDirectoryName(Path.Combine(root, _preselect.Replace('/', Path.DirectorySeparatorChar))) ?? "";
+                        string curRel = Path.GetRelativePath(items, curDir).Replace('\\', '/');
+                        int idx = _folders.Items.IndexOf(curRel);
+                        if (idx >= 0) { sel = idx; break; }
+                    }
+                    catch { /* 解決失敗時は次の置き場（どれも駄目なら先頭） */ }
                 }
-                catch { /* 解決失敗時は先頭 */ }
             }
             if (_folders.Items.Count > 0) _folders.SelectedIndex = sel;   // LoadFolderImages を誘発
         }

@@ -7,15 +7,8 @@ namespace InstantaleSaveEditor
     {
         private const int ThumbW = 480, ThumbH = 240;
 
-        private readonly PictureBox _pb = new()
-        {
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Width = ThumbW, Height = ThumbH,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.FromArgb(220, 220, 220),
-            Cursor = Cursors.Hand,
-            Location = new Point(0, 22),
-        };
+        // 枠は言語を変えると作り直す（拡大表示の窓の題名が登録時の文言で決まるため。Localize）。
+        private PictureBox _pb = MakePb();
         private readonly Label _caption = new() { AutoSize = true, Location = new Point(0, 2) };
 
         public BackgroundImagePanel()
@@ -27,6 +20,32 @@ namespace InstantaleSaveEditor
             Controls.Add(_caption);
             Controls.Add(_pb);
             ImageViewer.RegisterClickViewer(_pb, I18n.T("bg.caption"));
+        }
+
+        private static PictureBox MakePb() => new()
+        {
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Width = ThumbW, Height = ThumbH,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(220, 220, 220),
+            Cursor = Cursors.Hand,
+            Location = new Point(0, 22),
+        };
+
+        // 言語の切替で文言を入れ直す（この欄は WorldTab が1度だけ作って使い回す）。
+        // 拡大表示の窓の題名は登録時に決まるので、枠を作り直して登録し直す（画像は新しい枠へ渡す）。
+        public void Localize()
+        {
+            var pb = MakePb();
+            pb.Image = _pb.Image;
+            _pb.Image = null;
+            ImageViewer.RegisterClickViewer(pb, I18n.T("bg.caption"));
+            int at = Controls.GetChildIndex(_pb);
+            Controls.Add(pb);
+            Controls.SetChildIndex(pb, at);
+            _pb.Dispose();
+            _pb = pb;
+            _caption.Text = _pb.Image != null ? I18n.T("bg.caption") : I18n.T("bg.captionNone");
         }
 
         // facility 名から backgrounds/{名前}/image.png を探して表示する。

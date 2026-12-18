@@ -51,7 +51,26 @@ namespace InstantaleSaveEditor
         }
 
         private void Localize() => _note.Text = I18n.T("mod.note");
-        private void OnLanguageChanged() { Localize(); Bind(_root); }
+        private void OnLanguageChanged() { Localize(); if (Apply()) Bind(_root); }
+
+        // 入力の確定。二つ名・由来は欄を離れたとき、表はセルの編集を終えたときにしか保留へ回らず、
+        // Ctrl+S ではどちらも起きないため、保存・未保存の確認・作り直しの前に呼ぶ。受け付けない値があれば false。
+        private readonly List<Action> _commits = new();
+        private bool _binding;    // 画面の片付け中。欄の破棄で走る Leave で、前のファイルの控えを保留へ入れない
+        private bool _rejected;
+
+        public bool Apply()
+        {
+            _rejected = false;
+            foreach (var g in _grids.ToList())
+                if (!g.IsDisposed && g.IsCurrentCellInEditMode)
+                {
+                    if (g.EditMode == DataGridViewEditMode.EditOnEnter) (g.Tag as GridEdit)?.CommitCurrent?.Invoke();
+                    else g.EndEdit();
+                }
+            foreach (var c in _commits.ToList()) c();
+            return !_rejected;
+        }
 
         protected override void Dispose(bool disposing)
         {
@@ -64,7 +83,10 @@ namespace InstantaleSaveEditor
             _root = root;
             _grids.Clear();
             _pendingMarks.Clear();
-            Ui.DisposeChildren(_scroll);
+            _commits.Clear();
+            _binding = true;
+            try { Ui.DisposeChildren(_scroll); }
+            finally { _binding = false; }
             string why = root == null ? I18n.T("mod.empty.noFile")
                        : ModLoaderLink.Root == null ? I18n.T("mod.empty.noLoader")
                        : J.Obj(root, "player_data") == null ? I18n.T("mod.empty.noPlayer")
@@ -157,6 +179,14 @@ namespace InstantaleSaveEditor
         {
             ModLoaderLink.SetPendingState(path, st);
             if (path != null && _pendingMarks.TryGetValue(path, out var mark) && !mark.IsDisposed) mark.Visible = true;
+        }
+
+        // 保存の後に呼ぶ。書き込めた控え（保留が無くなったもの）の「編集中」の印を消す。表は作り直さない。
+        // 書けなかった控えは保留に残るので、印も残る。
+        public void RefreshPendingMarks()
+        {
+            foreach (var (path, mark) in _pendingMarks)
+                if (!mark.IsDisposed) mark.Visible = ModLoaderLink.IsPendingState(path);
         }
 
         // MOD の別の控え（建物 modfacility・人物 modnpc）にある写し（<MOD>.<id>.snapshot.<key>）を直す。写しが無ければ何もしない。
@@ -285,9 +315,22 @@ namespace InstantaleSaveEditor
                 t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 760));
                 JsonObject Ep() => J.Obj(st, "epithet") ?? (JsonObject)(st["epithet"] = new JsonObject());
                 var name = new TextBox { Text = J.Str(J.Obj(st, "epithet"), "epithet"), Width = 300, BackColor = EditableBack };
-                var desc = new TextBox { Text = J.Str(J.Obj(st, "epithet"), "description"), Width = 750, Height = 48, Multiline = true, BackColor = EditableBack, ScrollBars = ScrollBars.Vertical };
-                name.Leave += (_, _) => { if (name.Text != J.Str(J.Obj(st, "epithet"), "epithet")) { Ep()["epithet"] = name.Text; Touched(path, st); } };
-                desc.Leave += (_, _) => { if (desc.Text != J.Str(J.Obj(st, "epithet"), "description")) { Ep()["description"] = desc.Text; Touched(path, st); } };
+                var desc = new TextBox { Text = LineEnds.ToBox(J.Str(J.Obj(st, "epithet"), "description")), Width = 750, Height = 48, Multiline = true, BackColor = EditableBack, ScrollBars = ScrollBars.Vertical };
+                void Field(TextBox box, string key)
+                {
+                    string shown = box.Text;
+                    void Commit()
+                    {
+                        if (_binding || box.IsDisposed || box.Text == shown) return;
+                        shown = box.Text;
+                        Ep()[key] = LineEnds.FromBox(shown);
+                        Touched(path, st);
+                    }
+                    box.Leave += (_, _) => Commit();
+                    _commits.Add(Commit);
+                }
+                Field(name, "epithet");
+                Field(desc, "description");
                 t.Controls.Add(new Label { Text = I18n.T("mod.rep.epithetLabel"), AutoSize = true, Padding = new Padding(0, 6, 4, 0) }, 0, 0);
                 t.Controls.Add(name, 1, 0);
                 t.Controls.Add(new Label { Text = I18n.T("mod.rep.epithetDesc"), AutoSize = true, Padding = new Padding(0, 6, 4, 0) }, 0, 1);
@@ -323,6 +366,14 @@ namespace InstantaleSaveEditor
             if (factions == null || factions.Count == 0) return null;
             var list = factions.OfType<JsonObject>().ToList();
             string Fn(string id) => list.FirstOrDefault(f => J.Str(f, "id") == id) is JsonObject f && J.Str(f, "name").Length > 0 ? J.Str(f, "name") : id;
+            // 住人の表で選ぶ勢力の表示。名前が同じ勢力が他にあれば id を添える（名前だけで引くと、別の勢力に付く）。
+            string FactionLabel(string id)
+            {
+                string name = Fn(id);
+                return list.Count(f => Fn(J.Str(f, "id")) == name) > 1 ? $"{name} ({id})" : name;
+            }
+            // 勢力の名前を直したときに、仲の表の見出しと住人の表の選択肢・表示を今の名前にそろえる（表は作り直さない）。
+            Action renamed = null;
             var towns = J.Obj(st, "towns");
             // 主人公の見られ方（standing[勢力]）。まだ無い勢力は、直したときに作る。
             JsonObject Standing(string id)
@@ -335,10 +386,30 @@ namespace InstantaleSaveEditor
             var box = Stack();
             // 勢力ごとの見られ方（-100〜100）と、勢力内での主人公の呼び名・治める街。
             var g1 = Grid(path, st, new[] { "mod.col.faction", "mod.col.kind", "mod.col.score", "mod.col.stage", "mod.col.title", "mod.col.towns", "mod.col.reason" }, wrapColumn: 6, height: 160);
-            Editable(g1, 0, (t, s) => { ((FactionRow)t).Faction["name"] = s; return true; });
+            // 名前の無い勢力は、MOD が次に読んだときに街・仲・住人の立場ごと捨てる（rules.py の repair）。
+            Editable(g1, 0, (t, s) =>
+            {
+                if (string.IsNullOrWhiteSpace(s)) return false;
+                ((FactionRow)t).Faction["name"] = s;
+                renamed?.Invoke();
+                return true;
+            });
             Editable(g1, 1, (t, s) => { ((FactionRow)t).Faction["kind"] = s; return true; });
-            Editable(g1, 2, (t, s) => SetLong(Standing(((FactionRow)t).Id), "score", s, -100, 100));
-            Editable(g1, 4, (t, s) => { Standing(((FactionRow)t).Id)["title"] = s; return true; });
+            // MOD は呼び名を、記録の title_stage が今の段階と同じときだけ使う（rules.py・view.py）。
+            // 表に見えている呼び名がそのまま使われるよう、呼び名と点数を直したら title_stage を今の段階にそろえる。
+            void AlignTitleStage(JsonObject s)
+            {
+                long stage = StandingStage(J.Int(s, "score"));
+                s["title_stage"] = J.Str(s, "title").Length > 0 ? JsonValue.Create(stage) : null;
+            }
+            Editable(g1, 2, (t, s) =>
+            {
+                var row = Standing(((FactionRow)t).Id);
+                if (!SetLong(row, "score", s, -100, 100)) return false;
+                AlignTitleStage(row);
+                return true;
+            });
+            Editable(g1, 4, (t, s) => { var row = Standing(((FactionRow)t).Id); row["title"] = s; AlignTitleStage(row); return true; });
             Editable(g1, 6, (t, s) => { Standing(((FactionRow)t).Id)["reason"] = s; return true; });
             Derived(g1, (row, t) => row.Cells[3].Value = I18n.T(StandingKey(J.Int(J.Obj(J.Obj(st, "standing"), ((FactionRow)t).Id), "score"))));
             foreach (var f in list)
@@ -354,6 +425,8 @@ namespace InstantaleSaveEditor
             box.Controls.Add(g1);
 
             // 勢力どうしの仲（-2〜2）。
+            var relRows = new List<(DataGridViewRow row, string key)>();   // 見出し（勢力の名前 × 名前）の元
+            DataGridView g3 = null;
             if (J.Obj(st, "relations") is JsonObject rel && rel.Count > 0)
             {
                 var g2 = Grid(path, st, new[] { "mod.col.factions", "mod.col.relationStage", "mod.col.stage", "mod.col.reason" }, wrapColumn: 3, height: 140);
@@ -366,6 +439,7 @@ namespace InstantaleSaveEditor
                     long stage = J.Int(r, "stage");
                     int i = g2.Rows.Add(string.Join(" × ", kv.Key.Split('|').Select(Fn)), stage.ToString(), I18n.T(RelationKey(stage)), J.Str(r, "evidence"));
                     g2.Rows[i].Tag = r;
+                    relRows.Add((g2.Rows[i], kv.Key));
                 }
                 box.Controls.Add(Info(I18n.T("mod.fac.relations")));
                 box.Controls.Add(g2);
@@ -375,12 +449,12 @@ namespace InstantaleSaveEditor
             if (J.Obj(st, "people") is JsonObject people && people.Count > 0)
             {
                 var npcs = J.Obj(_root, "npcs");
-                var g3 = Grid(path, st, new[] { "mod.col.npc", "mod.col.townId", "mod.col.faction", "mod.col.role", "mod.col.reason" }, wrapColumn: 4, height: 260);
+                g3 = Grid(path, st, new[] { "mod.col.npc", "mod.col.townId", "mod.col.faction", "mod.col.role", "mod.col.reason" }, wrapColumn: 4, height: 260);
                 var roles = new List<string> { "member", "follower", "dissenter", "indifferent", "other" };
                 foreach (var v in people.Select(p => J.Str(p.Value as JsonObject, "role")).Where(r => r.Length > 0 && !roles.Contains(r)).Distinct()) roles.Add(v);
                 string RoleText(string r) => I18n.Opt("mod.role." + r) ?? r;
                 var factionIds = list.Select(f => J.Str(f, "id")).ToList();
-                ComboColumn(g3, 2, factionIds.Select(Fn).ToList());
+                ComboColumn(g3, 2, factionIds.Select(FactionLabel).ToList());
                 ComboColumn(g3, 3, roles.Select(RoleText).ToList());
                 Editable(g3, 1, (t, s) =>
                 {
@@ -391,7 +465,7 @@ namespace InstantaleSaveEditor
                 });
                 Editable(g3, 2, (t, s) =>
                 {
-                    string id = factionIds.FirstOrDefault(x => Fn(x) == s);
+                    string id = factionIds.FirstOrDefault(x => FactionLabel(x) == s);
                     if (id == null) return false;
                     ((JsonObject)t)["faction"] = id;
                     return true;
@@ -409,17 +483,32 @@ namespace InstantaleSaveEditor
                 {
                     if (kv.Value is not JsonObject p) continue;
                     string npcName = npcs?[kv.Key] is JsonObject n ? J.Str(n, "name") : I18n.T("mod.fac.goneNpc");
-                    int i = g3.Rows.Add($"{kv.Key}: {npcName}", AreaName(J.Str(p, "town"), null), Fn(J.Str(p, "faction")), RoleText(J.Str(p, "role")), J.Str(p, "reason"));
+                    int i = g3.Rows.Add($"{kv.Key}: {npcName}", AreaName(J.Str(p, "town"), null), FactionLabel(J.Str(p, "faction")), RoleText(J.Str(p, "role")), J.Str(p, "reason"));
                     g3.Rows[i].Tag = p;
                 }
                 box.Controls.Add(Info(I18n.T("mod.fac.people", people.Count)));
                 box.Controls.Add(g3);
             }
+
+            renamed = () =>
+            {
+                foreach (var (row, key) in relRows)
+                    if (row.DataGridView is { IsDisposed: false }) row.Cells[0].Value = string.Join(" × ", key.Split('|').Select(Fn));
+                if (g3 == null || g3.IsDisposed || g3.Columns[2] is not DataGridViewComboBoxColumn combo) return;
+                // 選択肢を先に今の名前へ替えてから、各行の表示を替える（選択肢に無い値はセルに置けない）。
+                combo.Items.Clear();
+                combo.Items.AddRange(list.Select(f => FactionLabel(J.Str(f, "id"))).Distinct().Cast<object>().ToArray());
+                foreach (DataGridViewRow r in g3.Rows)
+                    if (r.Tag is JsonObject p) r.Cells[2].Value = FactionLabel(J.Str(p, "faction"));
+            };
             box.Controls.Add(Info(I18n.T("mod.fac.note")));
             return box;
         }
 
         // 見られ方の段階（-100〜100）。339_ の区切り: 敵対 ≦-61 / 緊張 ≦-21 / 中立 / 友好 ≧20 / 盟友 ≧60。
+        // 339_ の rules.standing_stage と同じ段階（-2〜2）。境目は STANDING_BOUNDS（-60 / -20 / 20 / 60 未満）。
+        private static long StandingStage(long score) => score < -60 ? -2 : score < -20 ? -1 : score < 20 ? 0 : score < 60 ? 1 : 2;
+
         private static string StandingKey(long s) => s <= -61 ? "mod.stage.hostile" : s <= -21 ? "mod.stage.tense"
             : s >= 60 ? "mod.stage.ally" : s >= 20 ? "mod.stage.friendly" : "mod.stage.neutral";
 
@@ -526,21 +615,34 @@ namespace InstantaleSaveEditor
             // 編集の確定: 書き込み先へ入れ、通らなければ元の値に戻す。通れば派生の欄を更新して「保存時に書く」へ回す。
             object before = null;
             g.CellBeginEdit += (_, e) => before = g.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
-            g.CellEndEdit += (_, e) =>
+            bool Commit(int r, int c)
             {
-                var row = g.Rows[e.RowIndex];
-                var cell = row.Cells[e.ColumnIndex];
-                if (row.Tag == null || !edit.Setters.TryGetValue(e.ColumnIndex, out var set)) return;
+                if (_binding || r < 0 || c < 0) return true;
+                var row = g.Rows[r];
+                var cell = row.Cells[c];
+                if (row.Tag == null || !edit.Setters.TryGetValue(c, out var set)) return true;
                 string text = cell.Value?.ToString() ?? "";
-                if (text == (before?.ToString() ?? "")) return;
+                if (text == (before?.ToString() ?? "")) return true;
                 if (!set(row.Tag, text))
                 {
                     cell.Value = before;
-                    MessageBox.Show(FindForm(), I18n.T("mod.edit.invalid", text), I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
+                    _rejected = true;
+                    MessageBox.Show(FindForm(), string.IsNullOrWhiteSpace(text) ? I18n.T("mod.edit.empty") : I18n.T("mod.edit.invalid", text), I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return false;
                 }
+                before = cell.Value;   // 確定済み（同じセルで後から CellEndEdit が来ても、もう一度は書かない）
                 edit.Derive?.Invoke(row, row.Tag);
                 Touched(path, st);
+                return true;
+            }
+            g.CellEndEdit += (_, e) => Commit(e.RowIndex, e.ColumnIndex);
+            // 選択式の列がある表（EditOnEnter）は、EndEdit を呼んでもセルが編集中のままで CellEndEdit が起きない。
+            // 保存（Ctrl+S はセルを離れない）の前の Apply では、入力中の値をセルへ入れてからここで確定する。
+            edit.CommitCurrent = () =>
+            {
+                if (g.IsDisposed || !g.IsCurrentCellInEditMode || g.CurrentCell is not DataGridViewCell cc) return;
+                g.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                if (!Commit(cc.RowIndex, cc.ColumnIndex)) g.RefreshEdit();   // 戻した値を入力欄にも出す
             };
             g.DataError += (_, e) => e.ThrowException = false;
 
@@ -564,6 +666,7 @@ namespace InstantaleSaveEditor
         {
             public readonly Dictionary<int, Func<object, string, bool>> Setters = new();
             public Action<DataGridViewRow, object> Derive;
+            public Action CommitCurrent;   // 編集中のセルを確定する（Apply から）
         }
 
         // 列を編集できるようにする（淡い黄色）。set は行の Tag へ書き、受け付けない値なら false。

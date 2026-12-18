@@ -224,8 +224,12 @@ namespace InstantaleSaveEditor
         private const long DefaultAbility = 10;
 
         // その能力値が数値として設定されているか（null・キー無し・非数値は未設定とみなす）。
-        private static bool HasAbility(JsonObject oas, string key)
-            => oas?[key] is JsonValue v && v.TryGetValue<double>(out _);
+        // 整数も小数も数値として扱う（J.Dbl が読む範囲と同じ）。ワールドタブの NPC は画面の確定（ObjectForm.Apply）で
+        // 能力値が long で書き戻され、long の JsonValue は TryGetValue<double> が false になるため、double だけ見ると
+        // 全項目が未設定扱いになり既定の 10 で出力される。
+        internal static bool HasAbility(JsonObject oas, string key)
+            => oas?[key] is JsonValue v
+               && (v.TryGetValue<double>(out _) || v.TryGetValue<long>(out _) || v.TryGetValue<int>(out _));
 
         private static long RoundedAbility(JsonObject oas, string key)
             => HasAbility(oas, key)

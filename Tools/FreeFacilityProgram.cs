@@ -158,7 +158,8 @@ namespace InstantaleSaveEditor
         }
 
         // プログラム 1 件の骨格（メニュー 1 つで入退室できる最小構成）。
-        public static JsonObject NewProgram(string name) => new()
+        // lang はワールドの言語（選択肢の文言はゲームの画面にそのまま出るので、エディタの表示言語ではなくこれで書く）。
+        public static JsonObject NewProgram(string name, string lang) => new()
         {
             ["entry"] = "start",
             ["prices"] = new JsonObject(),
@@ -171,7 +172,7 @@ namespace InstantaleSaveEditor
                 new JsonObject
                 {
                     ["type"] = "choice",
-                    ["options"] = new JsonArray { new JsonObject { ["label"] = I18n.T("freeprog.defaultLeave"), ["goto"] = "bye" } },
+                    ["options"] = new JsonArray { new JsonObject { ["label"] = GameText.DefaultLeave(lang), ["goto"] = "bye" } },
                 },
                 new JsonObject { ["type"] = "label", ["name"] = "bye" },
                 new JsonObject { ["type"] = "end", ["farewell"] = "" },

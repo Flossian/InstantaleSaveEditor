@@ -1,5 +1,5 @@
 // クエスト作成（合成ビルダー）。
-// 文章類（タイトル・依頼主・概要・発言・舞台描写・場所）は自由入力で、各欄の「テンプレ」ボタンから
+// 文章類（タイトル・依頼主・概要・依頼主の心情（client_statement。ゲーム内非表示）・舞台描写・場所）は自由入力で、各欄の「テンプレ」ボタンから
 // 任意のクエスト・テンプレの該当値を選んで流し込める。enemies / boss / events は部品ライブラリ
 // （templates/enemies・bosses・events）から選んで追加し、各要素は構造化フォーム（QuestComponentEditors）
 // または JSON 編集で微調整できる。
@@ -12,8 +12,8 @@ namespace InstantaleSaveEditor
 {
     internal sealed class QuestCreator : Form
     {
-        // クエスト・テンプレ1件（文章の流用元・一括読込元）。
-        private sealed class Template
+        // クエスト・テンプレ1件（文章の流用元・一括読込元）。ワールドタブのクエスト欄の「テンプレ」ボタン（QuestTemplateUi）も使う。
+        internal sealed class Template
         {
             public string Name, Source;
             public int? Difficulty;
@@ -34,6 +34,9 @@ namespace InstantaleSaveEditor
 
         // 入力ウィジェット（コンストラクタで生成）
         private ComboBox _cbSettlement, _cbAtmo, _cbBgm;
+        // BGM 欄の値を利用者が手で選んだ・打ったか。false の間（自動で入れた値・空）は、雰囲気を変えると
+        // 新しい雰囲気の候補の先頭へ入れ替える。_bgmBySystem はコードが欄を書き換えている間だけ true。
+        private bool _bgmManual, _bgmBySystem;
         private NumericUpDown _numDiff;
         private TextBox _tbTitle, _tbClient, _tbDungeon, _tbLocations;
         private ResizableTextBox _summary, _statement, _layout;
@@ -92,6 +95,8 @@ namespace InstantaleSaveEditor
             _cbAtmo.TextChanged += (_, _) => RefreshBgm();
             _cbBgm = Combo(t, ref r, I18n.T("quest.bgm"), Enumerable.Empty<string>());  // 候補は雰囲気に応じて RefreshBgm が絞り込む
             _cbBgm.DropDownStyle = ComboBoxStyle.DropDown;
+            // 利用者の選択・入力だけを「手で選んだ値」とする（空にしたら自動に戻す）。
+            _cbBgm.TextChanged += (_, _) => { if (!_bgmBySystem) _bgmManual = _cbBgm.Text.Trim().Length > 0; };
 
             // 部品セクション
             AddComponentSection(t, ref r, I18n.T("quest.section.enemies"), isEvent: false, out _lstEnemies, _enemies, _enemyLib);
@@ -118,16 +123,20 @@ namespace InstantaleSaveEditor
 
         // ---------------- テンプレ・部品ライブラリの読み込み ----------------
         // templates/quests 配下の全 JSON をクエスト・テンプレとして読み込む（出典→難易度順に整列）。
-        private void LoadTemplates()
+        private void LoadTemplates() => _templates.AddRange(ReadTemplates());
+
+        // templates/quests を読んでテンプレの一覧を返す（ワールドタブのクエスト欄の「テンプレ」ボタンも、押すたびにこれで読む）。
+        internal static List<Template> ReadTemplates()
         {
+            var list = new List<Template>();
             string dir = QuestsDir;
-            if (!Directory.Exists(dir)) return;
+            if (!Directory.Exists(dir)) return list;
             foreach (var path in Directory.EnumerateFiles(dir, "*.json", SearchOption.AllDirectories))
             {
                 JsonObject o;
                 try { o = JsonNode.Parse(File.ReadAllText(path))?.AsObject(); } catch { continue; }
                 if (o?["quest"] is not JsonObject q) continue;
-                _templates.Add(new Template
+                list.Add(new Template
                 {
                     Name = J.Str(o, "template_name", Path.GetFileNameWithoutExtension(path)),
                     Source = J.Str(o, "source_world"),
@@ -136,11 +145,12 @@ namespace InstantaleSaveEditor
                     Dungeon = o["dungeon_area"] as JsonObject,
                 });
             }
-            _templates.Sort((a, b) =>
+            list.Sort((a, b) =>
             {
                 int c = string.Compare(a.Source, b.Source, StringComparison.Ordinal);
                 return c != 0 ? c : (a.Difficulty ?? 0).CompareTo(b.Difficulty ?? 0);
             });
+            return list;
         }
 
         // 部品ライブラリ（enemies/bosses/events）の各 JSON ファイルを読み込む。
@@ -152,13 +162,39 @@ namespace InstantaleSaveEditor
         }
         // dir 以下の *.json を再帰的に読み、パースできたオブジェクトを into へ追加する
         // （壊れたファイルは黙って読み飛ばす。QuestComponentLib からも共用）。
+        // 敵・ボスのスキルの残り回数（current_uses）はここで落とす。ライブラリから選んで
+        // クエストへ足す経路（クエスト作成・ワールドタブのクエスト部品パネル）はどれもこの一覧を複製するため、
+        // 古い版で書き出した部品に残りの減った値が入っていても、新しいクエストの敵へは写らない。
         internal static void ReadLib(string dir, List<JsonObject> into)
         {
             if (!Directory.Exists(dir)) return;
             foreach (var path in Directory.EnumerateFiles(dir, "*.json", SearchOption.AllDirectories))
             {
-                try { if (JsonNode.Parse(File.ReadAllText(path)) is JsonObject o) into.Add(o); } catch { }
+                try { if (JsonNode.Parse(File.ReadAllText(path)) is JsonObject o) into.Add(StripSkillUses(o)); } catch { }
             }
+        }
+
+        // 敵・ボス（{type, data:{skills:[…]}}）のスキルから current_uses（戦った後の残り回数）を取り除く。
+        // 遊んだセーブの敵は残りが減ったまま持っているため、テンプレ・部品や新しいクエストの敵には写さない
+        // （まだ戦っていない依頼の敵のスキルは、ふつうこの項目を持たない）。o をその場で書き換えて返す。
+        // data.skills を持たないもの（イベント等）は何もしない。
+        internal static JsonObject StripSkillUses(JsonObject o)
+        {
+            if (J.Arr(J.Obj(o, "data"), "skills") is JsonArray skills)
+                foreach (var s in skills)
+                    (s as JsonObject)?.Remove("current_uses");
+            return o;
+        }
+        // 配列の各要素（敵）から StripSkillUses する。
+        private static void StripSkillUses(JsonArray enemies)
+        {
+            foreach (var e in enemies ?? new JsonArray()) if (e is JsonObject eo) StripSkillUses(eo);
+        }
+        // クエストの enemies と boss から StripSkillUses する（テンプレ・作成するクエスト用）。
+        private static void StripQuestSkillUses(JsonObject quest)
+        {
+            StripSkillUses(J.Arr(quest, "enemies"));
+            if (J.Obj(quest, "boss") is JsonObject b) StripSkillUses(b);
         }
 
         // ---------------- パス解決 ----------------
@@ -215,21 +251,23 @@ namespace InstantaleSaveEditor
             {
                 if (kv.Value is not JsonObject q) continue;
 
-                // 部品（敵・ボス・イベント）を名前単位で書き出し
+                // 部品（敵・ボス・イベント）を名前単位で書き出し。敵・ボスはスキルの残り回数を落とした複製を書く
+                // （元のセーブは変えない）。
                 foreach (var el in J.Arr(q, "enemies") ?? new JsonArray())
                     if (el is JsonObject eo && J.Str(J.Obj(eo, "data"), "name") is { Length: > 0 } nm && seenE.Add(nm))
-                    { File.WriteAllText(Path.Combine(EnemiesDir, Sanitize(nm) + ".json"), eo.ToJsonString(Codec.Pretty)); en++; }
+                    { WriteComponent(EnemiesDir, StripSkillUses((JsonObject)eo.DeepClone()), nm); en++; }
                 if (J.Obj(q, "boss") is JsonObject bo && J.Str(J.Obj(bo, "data"), "name") is { Length: > 0 } bnm && seenB.Add(bnm))
-                { File.WriteAllText(Path.Combine(BossesDir, Sanitize(bnm) + ".json"), bo.ToJsonString(Codec.Pretty)); bn++; }
+                { WriteComponent(BossesDir, StripSkillUses((JsonObject)bo.DeepClone()), bnm); bn++; }
                 foreach (var el in J.Arr(q, "events") ?? new JsonArray())
                     if (el is JsonObject vo && J.Str(vo, "event_name") is { Length: > 0 } vnm && seenV.Add(vnm))
-                    { File.WriteAllText(Path.Combine(EventsDir, Sanitize(vnm) + ".json"), vo.ToJsonString(Codec.Pretty)); vn++; }
+                    { WriteComponent(EventsDir, vo, vnm); vn++; }
 
                 // quest テンプレ（ダンジョン area が紐づくもののみ）
                 string title = J.Str(q, "quest_title", "quest_" + kv.Key);
                 if (!seenQ.Add(title)) continue;
                 if (areas?[J.Str(q, "quest_area_id")] is not JsonObject darea) { skipped++; continue; }
                 var quest = (JsonObject)q.DeepClone();
+                StripQuestSkillUses(quest);
                 quest["id"] = ""; quest["quest_area_id"] = ""; quest["neighboring_settlement_id"] = "";
                 var cfg = J.Obj(quest, "config") ?? new JsonObject(); cfg["status"] = "incomplete"; quest["config"] = cfg;
                 var tmpl = new JsonObject
@@ -256,6 +294,7 @@ namespace InstantaleSaveEditor
                 Directory.CreateDirectory(QuestsDir);
                 string title = J.Str(quest, "quest_title", "quest");
                 var q = (JsonObject)quest.DeepClone();
+                StripQuestSkillUses(q);
                 q["id"] = ""; q["quest_area_id"] = ""; q["neighboring_settlement_id"] = "";
                 var cfg = J.Obj(q, "config") ?? new JsonObject(); cfg["status"] = "incomplete"; q["config"] = cfg;
                 var tmpl = new JsonObject
@@ -273,19 +312,26 @@ namespace InstantaleSaveEditor
             catch { }
         }
 
-        // 新規作成した部品（敵/ボス）をライブラリへ保存する。同名ファイルがあればハッシュ付きの別名にして
-        // 上書きしない。失敗しても作成の流れは止めない（QuestComponentPanel からも共用）。
+        // 新規作成した部品（敵/ボス）をライブラリへ保存する。
+        // 失敗しても作成の流れは止めない（QuestComponentPanel からも共用）。
         internal static void SaveComponent(string dir, JsonObject o, string name)
         {
-            try
-            {
-                Directory.CreateDirectory(dir);
-                string json = o.ToJsonString(Codec.Pretty);
-                string path = Path.Combine(dir, Sanitize(name) + ".json");
-                if (File.Exists(path)) path = Path.Combine(dir, $"{Sanitize(name)}__{ShortHash(json)}.json");
-                File.WriteAllText(path, json);
-            }
+            try { Directory.CreateDirectory(dir); WriteComponent(dir, o, name); }
             catch { }
+        }
+
+        // 部品を1件書き出す。同名のファイルがあれば、中身が同じなら何もせず、違えばハッシュ付きの
+        // 別名にして上書きしない（自作の部品や、別のワールドから取った同名の部品を消さないため）。
+        private static void WriteComponent(string dir, JsonObject o, string name)
+        {
+            string json = o.ToJsonString(Codec.Pretty);
+            string path = Path.Combine(dir, Sanitize(name) + ".json");
+            if (File.Exists(path))
+            {
+                if (File.ReadAllText(path) == json) return;
+                path = Path.Combine(dir, $"{Sanitize(name)}__{ShortHash(json)}.json");
+            }
+            File.WriteAllText(path, json);
         }
 
         // 文字列の MD5 を取り、先頭8桁(16進)を返す。テンプレ名の重複回避用。
@@ -324,13 +370,18 @@ namespace InstantaleSaveEditor
             _tbLocations.Text = LocationsCsv(area);
             _cbAtmo.Text = J.Str(area, "atomosphere");
             if (_templates[i].Difficulty is int d) _numDiff.Value = Math.Min(_numDiff.Maximum, Math.Max(_numDiff.Minimum, d));
-            if (_templates[i].Dungeon is JsonObject dg) _cbBgm.Text = J.Str(dg, "bgm");
+            // テンプレの BGM（そのテンプレの雰囲気の曲）は自動で入れた値として扱う。後で雰囲気を変えたら入れ替わる。
+            // テンプレに BGM が無ければ、雰囲気の変更で入った候補の曲を残す（空にしない）。
+            if (_templates[i].Dungeon is JsonObject dg && J.Str(dg, "bgm") is { Length: > 0 } tb) SetBgmBySystem(tb);
 
+            // 敵・ボスはスキルの残り回数を落として写す（古い版で作ったテンプレに入っていても新しいクエストへ持ち込まない）
             _enemies.Clear();
-            foreach (var e in J.Arr(q, "enemies") ?? new JsonArray()) _enemies.Add(e?.DeepClone());
+            foreach (var e in J.Arr(q, "enemies") ?? new JsonArray())
+                _enemies.Add(e is JsonObject eo ? StripSkillUses((JsonObject)eo.DeepClone()) : e?.DeepClone());
             _events.Clear();
             foreach (var e in J.Arr(q, "events") ?? new JsonArray()) _events.Add(e?.DeepClone());
             _boss = J.Obj(q, "boss")?.DeepClone() as JsonObject;
+            if (_boss != null) StripSkillUses(_boss);
             if (_boss != null && J.Obj(_boss, "data") == null) _boss = null;
             RefreshList(_lstEnemies, _enemies, e => EnemyName(e));
             RefreshList(_lstEvents, _events, e => J.Str(e as JsonObject, "event_name", I18n.T("label.unnamed")));
@@ -345,6 +396,10 @@ namespace InstantaleSaveEditor
             if (_cbSettlement.SelectedIndex < 0) { MessageBox.Show(I18n.T("quest.errSettlement")); return; }
             if (string.IsNullOrWhiteSpace(_tbTitle.Text)) { MessageBox.Show(I18n.T("quest.errTitle")); return; }
             if (string.IsNullOrWhiteSpace(_tbDungeon.Text)) { MessageBox.Show(I18n.T("quest.errDungeon")); return; }
+            // 実データのダンジョンは全件 bgm を持つ。空のまま作るときは知らせる。
+            if (string.IsNullOrWhiteSpace(_cbBgm.Text)
+                && MessageBox.Show(this, I18n.T("quest.confirmNoBgm"), I18n.T("title.confirm"),
+                       MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
 
             var areas = J.Obj(_root, "areas"); var quests = J.Obj(_root, "quests"); var index = J.Obj(_root, "index");
             if (areas == null || quests == null) { MessageBox.Show(I18n.T("quest.errNoAreasQuests")); return; }
@@ -354,14 +409,13 @@ namespace InstantaleSaveEditor
             string areaId = NextId(index, "area", areas.ContainsKey);
             string questId = NextId(index, "quest", quests.ContainsKey);
 
-            // 場所欄（カンマ区切り）を配列化。area の locations と facility 生成の両方に使う。
+            // 場所欄を配列化。area の locations と facility 生成の両方に使う。
+            var locList = SplitLocations(_tbLocations.Text);
             var locations = new JsonArray();
-            var locList = new List<string>();
-            foreach (var loc in _tbLocations.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            { locations.Add(loc); locList.Add(loc); }
+            foreach (var loc in locList) locations.Add(loc);
 
             // ダンジョン area を場所一覧から生成し、index で採番
-            var area = BuildDungeonArea(_tbDungeon.Text.Trim(), _layout.Value, locList, _cbBgm.Text.Trim());
+            var area = BuildDungeonArea(_tbDungeon.Text.Trim(), _layout.Value, locList, _cbBgm.Text.Trim(), GameText.LanguageOf(_root));
             area["id"] = areaId;
             RenumberDungeon(area, index, areas);
 
@@ -409,13 +463,19 @@ namespace InstantaleSaveEditor
             Close();
         }
 
+        // 場所欄の文字列を場所名の一覧にする。区切りは半角カンマのほか、日本語入力のまま打ちやすい
+        // 読点「、」と全角カンマ「，」も認める。前後の空白は除き、空の要素は捨てる。
+        internal static List<string> SplitLocations(string text)
+            => (text ?? "").Split(new[] { ',', '、', '，' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
         // 場所一覧（入口＋各場所）からダンジョン area を生成する。ID は仮値で、RenumberDungeon が採番し直す。
-        private static JsonObject BuildDungeonArea(string name, string layout, List<string> locs, string bgm)
+        // 入口の名前「<名前> - 入口」の「入口」はワールドの言語（lang）で書く（ゲームの実データと同じ。en は Entrance）。
+        private static JsonObject BuildDungeonArea(string name, string layout, List<string> locs, string bgm, string lang)
         {
             var facilities = new JsonObject();
             int fid = 1;
             string entrance = fid.ToString();
-            facilities[entrance] = Facility(entrance, name + " - Entrance"); fid++;
+            facilities[entrance] = Facility(entrance, name + " - " + GameText.Tr("入口", lang)); fid++;
             foreach (var loc in locs) { string id = fid.ToString(); facilities[id] = Facility(id, loc); fid++; }
 
             var node = new JsonObject
@@ -659,38 +719,56 @@ namespace InstantaleSaveEditor
         }
 
         // ---------------- 文章欄の小物 ----------------
-        private static string LocationsCsv(JsonObject area)
+        internal static string LocationsCsv(JsonObject area)
             => string.Join(", ", (J.Arr(area, "locations") ?? new JsonArray()).Select(x => x?.ToString()));
 
         // 雰囲気の候補（既定4種＋テンプレから抽出した実値）。
-        private IEnumerable<string> Atmospheres()
+        private IEnumerable<string> Atmospheres() => AtmosphereOptions(_templates);
+        // 雰囲気の候補を templates から作る（ワールドタブのクエストの舞台欄と共用）。
+        internal static List<string> AtmosphereOptions(IEnumerable<Template> templates)
         {
             var set = new List<string> { "dangerous", "scary", "eerie", "mystic" };
-            foreach (var t in _templates)
+            foreach (var t in templates)
             {
                 string a = J.Str(J.Obj(t.Quest, "area"), "atomosphere");
                 if (a.Length > 0 && !set.Contains(a)) set.Add(a);
             }
             return set;
         }
-        // 現在の雰囲気に合う BGM だけをテンプレのダンジョンから集めて候補を作り直す。
+        // 現在の雰囲気に合う BGM を、テンプレのダンジョンと内蔵の namelist\dungeons.json（bgm）から集めて候補を作り直す
+        //（配布版には templates が入っておらず、テンプレだけでは候補が空になる）。
+        // 雰囲気に合う曲が無いときは、知っている曲をすべて候補にする（実データのダンジョンは全件 bgm を持つため、空にしない）。
+        // 欄の値は、利用者が手で選んだ・打った値なら残す（候補に無くても）。自動で入れた値・空なら、
+        // 新しい候補の先頭へ入れ替える（前の雰囲気の曲を残さない）。
         private void RefreshBgm()
         {
             string atmo = _cbAtmo.Text.Trim();
-            var opts = new List<string>();
+            var known = new List<string>();
             foreach (var t in _templates)
-            {
-                if (t.Dungeon == null) continue;
-                string b = J.Str(t.Dungeon, "bgm");
-                if (b.Length == 0) continue;
-                if (atmo.Length > 0 && !b.Contains("/" + atmo + "/")) continue;
-                if (!opts.Contains(b)) opts.Add(b);
-            }
+                if (t.Dungeon != null) known.Add(J.Str(t.Dungeon, "bgm"));
+            known.AddRange(DungeonNames.Load().Bgm);
+            known = known.Where(b => b.Length > 0).Distinct().ToList();
+            var opts = known.Where(b => atmo.Length == 0 || b.Contains("/" + atmo + "/")).ToList();
+            if (opts.Count == 0) opts = known;
             string cur = _cbBgm.Text;
-            _cbBgm.Items.Clear();
-            foreach (var o in opts) _cbBgm.Items.Add(o);
-            if (!string.IsNullOrEmpty(cur)) _cbBgm.Text = cur;
-            else if (opts.Count > 0) _cbBgm.SelectedIndex = 0;
+            _bgmBySystem = true;
+            try
+            {
+                _cbBgm.Items.Clear();
+                foreach (var o in opts) _cbBgm.Items.Add(o);
+                if (_bgmManual) _cbBgm.Text = cur;
+                else if (opts.Count > 0) _cbBgm.SelectedIndex = 0;
+                else _cbBgm.Text = "";
+            }
+            finally { _bgmBySystem = false; }
+        }
+        // BGM 欄へ自動の値として入れる（雰囲気を変えたら入れ替わる）。
+        private void SetBgmBySystem(string value)
+        {
+            _bgmBySystem = true;
+            try { _cbBgm.Text = value ?? ""; }
+            finally { _bgmBySystem = false; }
+            _bgmManual = false;
         }
 
         // テンプレの要点を1枚にまとめる（一括読込ピッカーのプレビュー用）。
@@ -760,15 +838,18 @@ namespace InstantaleSaveEditor
         private Button TemplateBtn(string label, Func<JsonObject, string> getter, Action<string> setter)
         {
             var b = new Button { Text = I18n.T("quest.templateBtn"), Width = 92, Margin = new Padding(3, 2, 3, 2) };
-            b.Click += (_, _) =>
-            {
-                if (_templates.Count == 0) { MessageBox.Show(I18n.T("quest.noTemplates")); return; }
-                var labels = _templates.Select(t => $"[{t.Source}] {t.Name}").ToList();
-                var vals = _templates.Select(t => getter(t.Quest) ?? "").ToList();
-                int i = ListPicker.PickOne(this, I18n.T("quest.templatePickTitle", label), labels, vals);
-                if (i >= 0) setter(vals[i]);
-            };
+            b.Click += (_, _) => { if (PickTemplateValue(this, _templates, label, getter) is string v) setter(v); };
             return b;
+        }
+        // テンプレの一覧から1件を選ばせ、getter で取り出したその欄の値を返す（選ばなければ null）。
+        // テンプレが無ければ知らせて null。ワールドタブのクエスト欄の「テンプレ」ボタン（QuestTemplateUi）と共用。
+        internal static string PickTemplateValue(IWin32Window owner, IList<Template> templates, string label, Func<JsonObject, string> getter)
+        {
+            if (templates.Count == 0) { MessageBox.Show(I18n.T("quest.noTemplates")); return null; }
+            var labels = templates.Select(t => $"[{t.Source}] {t.Name}").ToList();
+            var vals = templates.Select(t => getter(t.Quest) ?? "").ToList();
+            int i = ListPicker.PickOne(owner, I18n.T("quest.templatePickTitle", label), labels, vals);
+            return i >= 0 ? vals[i] : null;
         }
         private static Label Lbl(string s) => new() { Text = s, AutoSize = true, Padding = new Padding(2, 6, 4, 0) };
     }

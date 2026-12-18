@@ -69,6 +69,27 @@ namespace InstantaleSaveEditor
             return s;
         }
 
+        // 要素が1つでも違うか（足した・消したレコードがあるか）。
+        public bool Differs(IdSet other)
+            => !Areas.SetEquals(other.Areas) || !Npcs.SetEquals(other.Npcs)
+               || !Nodes.Keys.ToHashSet().SetEquals(other.Nodes.Keys) || !Facilities.Keys.ToHashSet().SetEquals(other.Facilities.Keys);
+
+        // other の要素を（所在ごと）足す。
+        public void UnionWith(IdSet other)
+        {
+            Areas.UnionWith(other.Areas);
+            Npcs.UnionWith(other.Npcs);
+            foreach (var kv in other.Nodes) Nodes[kv.Key] = kv.Value;
+            foreach (var kv in other.Facilities) Facilities[kv.Key] = kv.Value;
+        }
+
+        // 知らせる文に入れる一覧（「エリア 3, 施設 2/309, NPC 60」の形）。
+        public string Describe()
+            => string.Join(", ", Areas.Select(id => I18n.T("idset.area", id))
+                .Concat(Nodes.Keys.Select(k => I18n.T("idset.node", k)))
+                .Concat(Facilities.Keys.Select(k => I18n.T("idset.facility", k)))
+                .Concat(Npcs.Select(id => I18n.T("idset.npc", id))));
+
         // 条件を満たす要素だけを（所在ごと）抜き出した新しい集合。
         public IdSet Where(Func<Kind, string, bool> pred)
         {
@@ -172,8 +193,8 @@ namespace InstantaleSaveEditor
                         nArea++;
                         foreach (var (nid, node) in EnumNodes(a))
                         {
-                            newNodes.Add(nid);
-                            foreach (var (fid, fo) in EnumFacilities(node)) { newFacs.Add(fid); copiedFacs.Add(fo); }
+                            newNodes.Add(IdSet.Key(id, nid));
+                            foreach (var (fid, fo) in EnumFacilities(node)) { newFacs.Add(IdSet.Key(id, fid)); copiedFacs.Add(fo); }
                         }
                     }
 
@@ -187,8 +208,8 @@ namespace InstantaleSaveEditor
                 if (wn.ContainsKey(nid)) continue;
                 wn[nid] = sn.DeepClone();
                 nNode++;
-                newNodes.Add(nid);
-                foreach (var (fid, fo) in EnumFacilities(sn)) { newFacs.Add(fid); copiedFacs.Add(fo); }
+                newNodes.Add(IdSet.Key(aid, nid));
+                foreach (var (fid, fo) in EnumFacilities(sn)) { newFacs.Add(IdSet.Key(aid, fid)); copiedFacs.Add(fo); }
             }
 
             // 3) 施設（既存ノードの下に足したもの）
@@ -202,7 +223,7 @@ namespace InstantaleSaveEditor
                 if (wf.ContainsKey(fid)) continue;
                 wf[fid] = sf.DeepClone();
                 nFac++;
-                newFacs.Add(fid);
+                newFacs.Add(IdSet.Key(aid, fid));
                 copiedFacs.Add(sf);
             }
 
@@ -217,7 +238,11 @@ namespace InstantaleSaveEditor
                 foreach (var id in npcIds.Distinct())
                     if (sNpcs[id] is JsonObject n && !wNpcs.ContainsKey(id))
                     {
-                        wNpcs[id] = n.DeepClone();
+                        // world_data.json は次の主人公の世界の元になる。そこでは誰の仲間でもないので「同行中」の印は外す
+                        //（PartyMembers の説明。家族の印は残す）。
+                        var copy = (JsonObject)n.DeepClone();
+                        PartyMembers.MarkLeft(copy);
+                        wNpcs[id] = copy;
                         nNpc++;
                         newNpcs.Add(id);
                     }
@@ -299,7 +324,8 @@ namespace InstantaleSaveEditor
             return new Result(nArea, nNode, nFac, nNpc, nProg, nRemoved, nSkipped, wIdx, sIdx);
         }
 
-        // 新レコードを指す既存レコードの項目を world 側へ当てる。
+        // 新レコードを指す既存レコードの項目を world 側へ当てる。newNodes / newFacs は IdSet.Key(エリア, id) の鍵
+        //（施設 id は土地の中でしか一意でないため、別の土地の同じ id を「写したばかり」と取り違えない）。
         private static void ApplyBackRefs(JsonObject sAreas, JsonObject wAreas,
             HashSet<string> newAreas, HashSet<string> newNodes, HashSet<string> newFacs, HashSet<string> newNpcs)
         {
@@ -312,18 +338,22 @@ namespace InstantaleSaveEditor
                 AddMissing(sa, wa, "connections", newAreas);          // 隣接エリア（SetAreaConnectionHooks が双方向に書く）
                 AddMissing(sa, wa, "resident_npcs", newNpcs);         // 住民／冒険者（CreateNpc / NpcImportDialog）
                 AddMissing(sa, wa, "adventurer_npcs", newNpcs);
-                if (newNodes.Contains(J.Str(sa, "entrance_node")) && J.Str(wa, "entrance_node") != J.Str(sa, "entrance_node"))
+                string aid = akv.Key;
+                if (newNodes.Contains(IdSet.Key(aid, J.Str(sa, "entrance_node"))) && J.Str(wa, "entrance_node") != J.Str(sa, "entrance_node"))
                     wa["entrance_node"] = J.Str(sa, "entrance_node");
+                // この土地で写したばかりの施設 id（接続先は同じ土地の施設を指す）
+                var facsHere = newFacs.Where(k => k.StartsWith(aid + "/", StringComparison.Ordinal))
+                    .Select(k => k[(aid.Length + 1)..]).ToHashSet();
 
                 foreach (var (nid, wn) in EnumNodes(wa))
                 {
-                    if (newNodes.Contains(nid) || J.Obj(J.Obj(sa, "nodes"), nid) is not JsonObject sn) continue;
+                    if (newNodes.Contains(IdSet.Key(aid, nid)) || J.Obj(J.Obj(sa, "nodes"), nid) is not JsonObject sn) continue;
                     string ef = J.Str(sn, "entrance_facility");
-                    if (newFacs.Contains(ef) && J.Str(wn, "entrance_facility") != ef) wn["entrance_facility"] = ef;   // 入口施設
+                    if (facsHere.Contains(ef) && J.Str(wn, "entrance_facility") != ef) wn["entrance_facility"] = ef;   // 入口施設
                     foreach (var (fid, wf) in EnumFacilities(wn))
                     {
-                        if (newFacs.Contains(fid) || J.Obj(J.Obj(sn, "facilities"), fid) is not JsonObject sf) continue;
-                        AddMissing(sf, wf, "connections", newFacs);   // 接続先施設（FacilityImportDialog / SetFacilityConnectionHooks）
+                        if (facsHere.Contains(fid) || J.Obj(J.Obj(sn, "facilities"), fid) is not JsonObject sf) continue;
+                        AddMissing(sf, wf, "connections", facsHere);   // 接続先施設（FacilityImportDialog / SetFacilityConnectionHooks）
                         string owner = J.Str(sf, "owner");
                         if (newNpcs.Contains(owner) && J.Str(wf, "owner") != owner) wf["owner"] = owner;   // 主
                     }
@@ -448,12 +478,14 @@ namespace InstantaleSaveEditor
         private readonly CheckedListBox _list = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
         private readonly List<(IdSet.Kind kind, string id)> _items = new();
         private readonly IdSet _cand;
+        private readonly JsonObject _world;   // 写し先の world_data.json（NPC を既定で選ぶかの判断に使う）
 
         public IdSet Selected { get; private set; }
 
-        public WorldSyncDialog(JsonObject save, IdSet candidates, string worldPath)
+        public WorldSyncDialog(JsonObject save, IdSet candidates, string worldPath, JsonObject world)
         {
             _cand = candidates;
+            _world = world;
             Text = I18n.T("title.worldSync");
             Width = 640; Height = 520;
             StartPosition = FormStartPosition.CenterParent;
@@ -462,7 +494,7 @@ namespace InstantaleSaveEditor
             var intro = new Label
             {
                 Dock = DockStyle.Top, AutoSize = false, Height = 88, Padding = new Padding(10, 8, 10, 0),
-                Text = I18n.T("worldsync.intro", worldPath ?? ""),
+                Text = I18n.T("worldsync.intro2", worldPath ?? ""),
             };
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
             var ok = new Button { Text = I18n.T("worldsync.copy"), Width = 100 };
@@ -512,11 +544,32 @@ namespace InstantaleSaveEditor
                 var f = J.Obj(J.Obj(J.Obj(J.Obj(a, "nodes"), nid), "facilities"), id);
                 Add(IdSet.Kind.Facility, kv.Key, $"[{I18n.T("worldsync.kind.facility")}] {id}: {Name(f, id)} ({J.Str(f, "facility_type")})  ← {Name(a, aid)}", true);
             }
+            // セーブにだけ居る NPC には、遊びの中でゲームが作った人（セーブにだけ居るのが正常）も混ざる。
+            // 写すと関係や会話の記録ごと次の主人公の世界に現れるので、既定では選ばない。
+            // ワールドデータ側から指されている人（施設の主・住民／冒険者の一覧）は、居ないとゲームが止まるので選ぶ。
+            var wanted = ReferencedNpcs(_world);
             foreach (var id in Order(_cand.Npcs))
             {
                 var n = npcs?[id] as JsonObject;
-                Add(IdSet.Kind.Npc, id, $"[{I18n.T("worldsync.kind.npc")}] {id}: {Name(n, id)}", true);
+                Add(IdSet.Kind.Npc, id, $"[{I18n.T("worldsync.kind.npc")}] {id}: {Name(n, id)}", wanted.Contains(id));
             }
+        }
+
+        // world_data.json の中で指されている NPC（施設の主、エリアの住民・冒険者の一覧）。
+        private static HashSet<string> ReferencedNpcs(JsonObject world)
+        {
+            var r = new HashSet<string>();
+            if (J.Obj(world, "areas") is not JsonObject areas) return r;
+            foreach (var kv in areas)
+            {
+                if (kv.Value is not JsonObject a) continue;
+                foreach (var key in new[] { "resident_npcs", "adventurer_npcs" })
+                    if (J.Arr(a, key) is JsonArray list) foreach (var x in list) if (x?.ToString() is string s) r.Add(s);
+                foreach (var (_, node) in WorldSync.EnumNodes(a))
+                    foreach (var (_, fo) in WorldSync.EnumFacilities(node))
+                        if (J.Str(fo, "owner") is { Length: > 0 } o) r.Add(o);
+            }
+            return r;
         }
 
         // kind が Node / Facility のとき id は IdSet.Key(area, id) の鍵。

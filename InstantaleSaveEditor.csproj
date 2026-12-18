@@ -10,7 +10,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <AssemblyName>InstantaleSaveEditor</AssemblyName>
-    <Version>11.0.0</Version>
+    <Version>11.1.0</Version>
 
     <!-- VS Code の C# Dev Kit は、ターミナルの環境変数でビルドに独自の処理を足す（キャッシュ作り）。
          その部品は .NET 10 用で、.NET 8 SDK では読み込めずビルドが MSB4062 で止まるため、切っておく。 -->

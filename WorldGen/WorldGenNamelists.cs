@@ -62,28 +62,50 @@ namespace InstantaleSaveEditor
         // 配列キーを外部→埋め込みの順で parse にかけ、最初に非 null を返した結果を採用する
         // （構造つきキーの形式検証つき読込向け）。どちらも駄目なら null。
         public T Parse<T>(string key, Func<JsonArray, T> parse) where T : class
-            => (_ext?[key] is JsonArray ea ? parse(ea) : null)
-             ?? (_emb?[key] is JsonArray ba ? parse(ba) : null);
+            => ParseExternal(key, parse) ?? ParseEmbedded(key, parse);
+
+        // 外部だけ・埋め込みだけを parse にかける（区分ごとに外部と埋め込みを選ぶ読込向け）。
+        public T ParseExternal<T>(string key, Func<JsonArray, T> parse) where T : class
+            => _ext?[key] is JsonArray ea ? parse(ea) : null;
+        public T ParseEmbedded<T>(string key, Func<JsonArray, T> parse) where T : class
+            => _emb?[key] is JsonArray ba ? parse(ba) : null;
 
         // "categories" 配列を返す。外部 namelist はカテゴリ単位（type、facilities は type+tier）で
         // 埋め込みを上書きし、外部に書かれていないカテゴリは埋め込みの値を残す。
         // 丸ごと置換にすると、一部の施設種別だけ差し替えるつもりで外部ファイルを置いたときに、
         // 書かなかった種別の名前プールが全て消え、施設名が facility_type の文字列そのものになる。
+        // names に有効な値が1つも無い外部のカテゴリは、書かれていないものとして扱う（内蔵の値を残す）。
+        // tier を書かない外部のカテゴリは、同じ type の内蔵のカテゴリを等級ごとすべて置き換える
+        // （全ての等級で使う名前とみなす。内蔵の等級付きの一覧が残ると、名前を選ぶとき等級付きが優先されて一度も使われない）。
         public JsonArray Categories()
         {
             var emb = _emb?["categories"] as JsonArray;
-            var ext = _ext?["categories"] as JsonArray;
-            if (ext == null || ext.Count == 0) return Copy(emb);
-            if (emb == null || emb.Count == 0) return Copy(ext);
+            var ext = new JsonArray();
+            if (_ext?["categories"] is JsonArray extAll)
+                foreach (var n in extAll)
+                    if (n is JsonObject o && HasNames(o)) ext.Add(n.DeepClone());
+            if (ext.Count == 0) return Copy(emb);
+            if (emb == null || emb.Count == 0) return ext;
 
             var extKeys = new HashSet<(string type, string tier)>();
-            foreach (var n in ext) if (CategoryKey(n) is { } k) extKeys.Add(k);
+            var extTierless = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var n in ext)
+                if (CategoryKey(n) is { } k)
+                {
+                    extKeys.Add(k);
+                    if (k.tier == "") extTierless.Add(k.type);
+                }
 
-            var merged = Copy(ext);
+            var merged = ext;
             foreach (var n in emb)
-                if (CategoryKey(n) is { } k && !extKeys.Contains(k)) merged.Add(n.DeepClone());
+                if (CategoryKey(n) is { } k && !extKeys.Contains(k) && !extTierless.Contains(k.type)) merged.Add(n.DeepClone());
             return merged;
         }
+
+        // names に空白でない文字列か、オブジェクト（敵・イベントの本体）が1つ以上あるか。
+        private static bool HasNames(JsonObject category)
+            => category["names"] is JsonArray names && names.Any(n =>
+                n is JsonObject || (n is JsonValue v && v.TryGetValue<string>(out var str) && !string.IsNullOrWhiteSpace(str)));
 
         // カテゴリの同一性キー。facilities.json は同じ type を tier 違いで複数持つため tier も含める。
         private static (string type, string tier)? CategoryKey(JsonNode n)
@@ -179,10 +201,12 @@ namespace InstantaleSaveEditor
     }
 
     // NPC プール（namelist/npc.json）。male/female の名前・二つ名(epithets)・
-    // 成人カテゴリ(adult_categories)・外見タグ(look_tags)。
+    // 成人カテゴリ(adult_categories)・外見の語（髪 look_hair_male/female・目 look_eyes・
+    // 服 look_clothes_male/female・その他の特徴 look_features。髪・目・服は1語ずつ、特徴は2語を選ぶ）。
     internal sealed class NpcNames
     {
-        private List<string> _male, _female, _epithets, _adultCategories, _lookTags;
+        private List<string> _male, _female, _epithets, _adultCategories;
+        private List<string> _hairMale, _hairFemale, _eyes, _clothesMale, _clothesFemale, _features;
         private static NpcNames _cached;
 
         public static NpcNames Load()
@@ -195,7 +219,12 @@ namespace InstantaleSaveEditor
                 _female = src.Pool("female"),
                 _epithets = src.Pool("epithets"),
                 _adultCategories = src.Pool("adult_categories"),
-                _lookTags = src.Pool("look_tags"),
+                _hairMale = src.Pool("look_hair_male"),
+                _hairFemale = src.Pool("look_hair_female"),
+                _eyes = src.Pool("look_eyes"),
+                _clothesMale = src.Pool("look_clothes_male"),
+                _clothesFemale = src.Pool("look_clothes_female"),
+                _features = src.Pool("look_features", minCount: 2),
             };
             return _cached;
         }
@@ -213,8 +242,11 @@ namespace InstantaleSaveEditor
         // 施設主・冒険者に使う成人カテゴリ。
         public IReadOnlyList<string> AdultCategories => _adultCategories;
 
-        // look 用の外見タグ（5個程度をランダム連結して使う）。
-        public IReadOnlyList<string> LookTags => _lookTags;
+        // look 用の外見の語。
+        public IReadOnlyList<string> LookHair(bool female) => female ? _hairFemale : _hairMale;
+        public IReadOnlyList<string> LookEyes => _eyes;
+        public IReadOnlyList<string> LookClothes(bool female) => female ? _clothesFemale : _clothesMale;
+        public IReadOnlyList<string> LookFeatures => _features;
     }
 
     // 集落プール（namelist/areas.json）。type はエリアの size(city/town/village) と一致。bgm は集落用 BGM。
@@ -342,8 +374,14 @@ namespace InstantaleSaveEditor
         public static EnemyNames Load()
         {
             if (_cached != null) return _cached;
+            // 種別（normal/miniboss/boss）ごとに、外部に有効な敵が無ければ内蔵の敵を使う
+            //（外部でボスだけを書いたとき、通常敵が無くなって生成が止まらないように）。
             var src = Namelist.Load("enemies.json");
-            _cached = new EnemyNames { _byType = src.Parse("categories", ParseCategories) ?? new() };
+            var ext = src.ParseExternal("categories", ParseCategories) ?? new();
+            var emb = src.ParseEmbedded("categories", ParseCategories) ?? new();
+            foreach (var kv in emb)
+                if (!ext.TryGetValue(kv.Key, out var l) || l.Count == 0) ext[kv.Key] = kv.Value;
+            _cached = new EnemyNames { _byType = ext };
             return _cached;
         }
 

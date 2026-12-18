@@ -32,12 +32,11 @@ namespace InstantaleSaveEditor
         }
 
         // 新しい area（拠点 or ダンジョン）を index で採番して組み立てる。挿入は呼び出し側で行う。
-        // 拠点は入口＋出口の2施設、ダンジョンは dungeon_location 1施設の最小構成
-        // （施設は右クリックの「施設を新規作成」で足せる）。
         // 拠点（village/town/city）はノード・施設を持たない「未生成」の形で作る。実データでゲームがまだ生成していない
         // エリアと同形で、ゲームが到着時に中身（入口・出口・各施設）を生成して savedata / world_data の両方へ書く。
         // ツール側で入口・出口を付けると、ゲーム生成の施設と二重になる。index の node / facility は進めない。
-        // ダンジョンは実データに未生成の形が無い（常に dungeon_location 施設 1 つのノードを持つ）ため従来どおり作る。
+        // ダンジョンは実データに未生成の形が無い（常に dungeon_location 施設 1 つのノードを持つ）ため、
+        // dungeon_location 1施設の最小構成で作る（施設は右クリックの「施設を新規作成」で足せる）。
         internal static (string id, JsonObject area) BuildArea(JsonObject areas, JsonObject index, string name, string size)
         {
             string areaId = QuestCreator.NextId(index, "area", areas.ContainsKey);
@@ -209,9 +208,10 @@ namespace InstantaleSaveEditor
         }
 
         // カテゴリから年齢の目安を決める（WorldGenerator.PickAgeForCategory の中央値相当）。
-        private static int AgeFor(string category) => category switch
+        // 子どもはゲームの綴り（young boy / young girl）と、以前の候補の綴り（young_boy / young_girl）の両方を受ける。
+        internal static int AgeFor(string category) => category switch
         {
-            "young_boy" or "young_girl" => 10,
+            "young boy" or "young girl" or "young_boy" or "young_girl" => 10,
             "teenage boy" or "teenage girl" => 15,
             "young man" or "young woman" => 22,
             "middle-aged man" or "middle-aged woman" => 40,
@@ -358,7 +358,57 @@ namespace InstantaleSaveEditor
             };
         }
 
-        protected override bool Confirm() => RequireName(_tbName);
+        protected override bool Confirm()
+        {
+            if (!RequireName(_tbName)) return false;
+            // 施設だけ選んでエリアが空なら、その施設のあるエリアを入れる（エリアが無いのに施設だけ入った NPC は
+            // 実データに無い形）。施設 id は土地の中でしか一意でないため、一意に決まらなければ選んでもらう。
+            if (!string.IsNullOrEmpty(FacilityId) && string.IsNullOrEmpty(AreaId))
+            {
+                var found = AreasOfFacility(_areas, FacilityId, _cbFac.Text);
+                int idx = found.Count == 1 ? AreaComboHelper.FindIndexById(_cbArea, found[0]) : -1;
+                if (idx < 0)
+                {
+                    MessageBox.Show(this, I18n.T("createNpc.facilityAreaUnknown", FacilityId));
+                    _cbArea.Focus();
+                    return false;
+                }
+                _cbArea.SelectedIndex = idx;   // 施設の候補もこのエリアで作り直す（選んだ施設は残る）
+            }
+            // 冒険者の一覧（areas[id].adventurer_npcs）はエリアに属するため、エリアが要る。
+            if (AsAdventurer && (string.IsNullOrEmpty(AreaId) || _areas?[AreaId] is not JsonObject))
+            {
+                MessageBox.Show(this, I18n.T("createNpc.adventurerNeedsArea"));
+                _cbArea.Focus();
+                return false;
+            }
+            return true;
+        }
+
+        // 施設 id を持つエリアの id 一覧。施設欄が全エリアの一覧から選んだ「id: 名前 [エリア名]」なら、
+        // 末尾のエリア名でも絞る（同じ id の施設が別の土地にあるとき）。
+        internal static List<string> AreasOfFacility(JsonObject areas, string facilityId, string facilityText)
+        {
+            var hits = new List<(string id, string name)>();
+            foreach (var akv in areas ?? new JsonObject())
+            {
+                if (akv.Value is not JsonObject ao) continue;
+                bool has = (J.Obj(ao, "nodes") ?? new JsonObject())
+                    .Any(n => J.Obj(n.Value as JsonObject, "facilities")?.ContainsKey(facilityId) == true);
+                if (has) hits.Add((akv.Key, J.Str(ao, "name", akv.Key)));
+            }
+            if (hits.Count > 1 && facilityText != null && facilityText.EndsWith("]"))
+            {
+                int open = facilityText.LastIndexOf(" [", StringComparison.Ordinal);
+                if (open >= 0)
+                {
+                    string areaName = facilityText[(open + 2)..^1];
+                    var byName = hits.Where(h => h.name == areaName).ToList();
+                    if (byName.Count > 0) hits = byName;
+                }
+            }
+            return hits.Select(h => h.id).ToList();
+        }
     }
 
     // ---------------- 施設の新規作成 ----------------

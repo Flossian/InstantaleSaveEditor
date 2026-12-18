@@ -51,6 +51,13 @@ namespace InstantaleSaveEditor
         public string LastImportFacilityWorld { get; set; } = "";   // 施設インポート画面で最後に開いていたワールド
         public List<string> RecentFiles { get; set; } = new();     // 「最近開いたファイル」の履歴（新しい順）
 
+        public const int MaxRecentFiles = 10;   // 「最近開いたファイル」の保持件数
+
+        // 最後に読んだ／書いた時の自分の値（項目名→JSON）。保存では、これと違う項目（この起動で変えた項目）だけを
+        // ディスクの最新へ重ねる。エディタを2つ開いていても、もう一方が変えた項目を古い値で戻さないため。
+        [JsonIgnore]
+        private JsonObject _known;
+
         // 起動時に読み込んだ現在の設定インスタンス（コントロール等から参照する）。
         // SettingsForm は同一インスタンスを書き換えるため、設定変更も即ここへ反映される。
         [JsonIgnore]
@@ -94,20 +101,95 @@ namespace InstantaleSaveEditor
                 // （設定ダイアログ側の上下限と同じ範囲）。
                 Current.InventoryGridColumns = Math.Clamp(Current.InventoryGridColumns, 1, 64);
                 Current.InventoryGridRows = Math.Clamp(Current.InventoryGridRows, 1, 64);
+                Current._known = Snapshot(Current);
                 return Current;
             }
-            catch { return Current = new Settings(); }
+            catch
+            {
+                // 読めない値があって既定値で始めた。_known を持たせないので、次の保存では手元の全項目を書き直す
+                //（変えた項目だけを重ねると、読めない値がディスクに残り、起動のたびに既定値へ戻るため）。
+                Current = new Settings();
+                return Current;
+            }
         }
 
+        private static JsonObject Snapshot(Settings s) => JsonSerializer.SerializeToNode(s, JsonOpts) as JsonObject;
+
         // 設定を保存する。書込不可の場所では致命的にせず MessageBox 表示のみで継続する。
+        // 書く直前にディスクの最新を読み直し、この起動で変えた項目だけを重ねる（ほかの項目はディスクの値のまま）。
+        // ディスクが読めない・無いときと、読んでいない設定（_known が無い）は、手元の全項目を書く。
         public static void Save(Settings s)
         {
-            try { File.WriteAllText(FilePath(), JsonSerializer.Serialize(s, JsonOpts), new UTF8Encoding(false)); }
+            try
+            {
+                string path = FilePath();
+                var mine = Snapshot(s);
+                JsonObject disk = null;
+                if (s._known != null && File.Exists(path))
+                    try
+                    {
+                        disk = JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) as JsonObject;
+                        // 設定として読めない値（手書きの誤り・新しい版の値）があれば、重ねずに手元の全項目で書き直す
+                        if (disk != null) _ = disk.Deserialize<Settings>(JsonOpts);
+                    }
+                    catch { disk = null; }   // 壊れていれば手元の内容で書き直す
+                if (disk != null)
+                {
+                    foreach (var (key, value) in mine)
+                    {
+                        if (SameJson(value, s._known[key])) continue;   // この起動で変えていない: もう一方が書いた値を残す
+                        if (key == nameof(RecentFiles)) { disk[key] = MergeRecent(s, disk[key]); continue; }
+                        disk[key] = value?.DeepClone();
+                    }
+                    File.WriteAllText(path, disk.ToJsonString(JsonOpts), new UTF8Encoding(false));
+                }
+                else File.WriteAllText(path, mine.ToJsonString(JsonOpts), new UTF8Encoding(false));
+                s._known = Snapshot(s);   // 履歴は MergeRecent で手元にも取り込んだので、取り直す
+            }
             catch (Exception ex)
             {
                 MessageBox.Show(I18n.T("msg.settingsSaveFailed") + "\n\n" + ex.Message,
                     I18n.T("title.settingsSaveFailed"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private static bool SameJson(JsonNode a, JsonNode b) => (a?.ToJsonString() ?? "null") == (b?.ToJsonString() ?? "null");
+
+        // 設定画面に見せる値。この起動で変えていない項目は、ディスクの最新（もう一方のエディタが変えた値）にする。
+        // 手元の値（s）は変えない（OK で画面の値を s へ書いたときに取り込まれる）。読めなければ s をそのまま返す。
+        public static Settings Latest(Settings s)
+        {
+            try
+            {
+                string path = FilePath();
+                if (s?._known == null || !File.Exists(path)) return s;
+                if (JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject disk) return s;
+                var view = Snapshot(s);
+                foreach (var key in view.Select(p => p.Key).ToList())
+                    if (disk.ContainsKey(key) && SameJson(view[key], s._known[key])) view[key] = disk[key]?.DeepClone();
+                return view.Deserialize<Settings>(JsonOpts) ?? s;
+            }
+            catch { return s; }
+        }
+
+        // 最近開いたファイルの履歴を重ねる。この起動で開いた分（前に書いた時の履歴に無い・先頭へ上げた）を先に、
+        // 続けてディスクの履歴（もう一方が開いた分を含む、新しい順）、最後に手元にだけ残る分。
+        // この起動で消した分（開けなかったファイル）はディスクに残っていても足さない。結果は手元の履歴にもする。
+        private static JsonNode MergeRecent(Settings s, JsonNode onDisk)
+        {
+            var mine = (s.RecentFiles ?? new List<string>()).Where(p => !string.IsNullOrEmpty(p)).ToList();
+            var cmp = StringComparer.OrdinalIgnoreCase;
+            static IEnumerable<string> Paths(JsonNode n) => (n as JsonArray)?
+                .Select(x => x is JsonValue v && v.TryGetValue<string>(out var str) ? str : null)
+                .Where(p => !string.IsNullOrEmpty(p)) ?? Enumerable.Empty<string>();
+            var known = Paths(s._known?[nameof(RecentFiles)]).ToList();
+            var removed = new HashSet<string>(known.Where(p => !mine.Contains(p, cmp)), cmp);
+            var merged = mine.Where((p, i) => !known.Contains(p, cmp) || (i == 0 && !cmp.Equals(p, known.FirstOrDefault() ?? ""))).ToList();
+            foreach (var p in Paths(onDisk).Concat(mine))
+                if (!removed.Contains(p) && !merged.Contains(p, cmp)) merged.Add(p);
+            if (merged.Count > MaxRecentFiles) merged.RemoveRange(MaxRecentFiles, merged.Count - MaxRecentFiles);
+            s.RecentFiles = merged;
+            return JsonSerializer.SerializeToNode(merged, JsonOpts);
         }
     }
 
@@ -155,10 +237,18 @@ namespace InstantaleSaveEditor
 
                 // 出力ファイル名 = <プレイヤー名>_<スロット名>_savedata_yyyyMMdd_HHmmss.zip
                 // スロット名（セーブの親フォルダ）を入れて系列を分ける。BackupBaseFolderOverride で
-                // 複数ワールドを1フォルダにまとめても、世代削除が別ワールドの分を巻き込まない
-                // （world_data.json はプレイヤー名が取れず全て "unknown" になるため特に重要）。
+                // 複数ワールドを1フォルダにまとめても、世代削除が別ワールドの分を巻き込まない。
+                // world_data.json（worlds\<ワールド名>\ の隣の backups\ に入る）は <スロット名>_world_data_yyyyMMdd_HHmmss.zip。
                 string slot = Sanitize(Path.GetFileName(Path.GetDirectoryName(savePath)) ?? "");
-                string prefix = $"{player}_{slot}_savedata_";
+                // ゲームが使う名前以外（同じフォルダに置いた複製など）は、元のファイル名も入れて系列を分ける。
+                // 混ぜると、複製を何度か保存しただけで、本来のセーブの控えが世代削除で消える。
+                string file = Path.GetFileNameWithoutExtension(savePath);
+                bool worldFile = file.Equals("world_data", StringComparison.OrdinalIgnoreCase);
+                bool standard = worldFile || file.Equals("savedata", StringComparison.OrdinalIgnoreCase);
+                // world_data.json はプレイヤー名が無いので、名前で世界データの控えと分かるようにする
+                // （<スロット名>_world_data_日時.zip。以前は unknown_<スロット名>_savedata_日時.zip で、世代削除ではそれも同じ系列として刈る）。
+                string prefix = worldFile ? $"{slot}_world_data_"
+                              : standard ? $"{player}_{slot}_savedata_" : $"{player}_{slot}_[{Sanitize(file)}]_savedata_";
                 string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                 // 秒精度なので同一秒に2回保存すると衝突する。ZipArchiveMode.Create は内部で
                 // FileMode.CreateNew を使い IOException になるため、空きが出るまで連番を足す
@@ -179,9 +269,12 @@ namespace InstantaleSaveEditor
                 // 世代の自動削除（ON のときのみ）。同系列の新しい順に保持数だけ残す。
                 // 既定の（セーブ隣の）backups\ は1スロット専用なので、旧命名 <プレイヤー名>_savedata_*
                 // のバックアップもまとめて刈る。共有フォルダ指定時は他ワールドの分を消さないため対象外。
+                // world_data.json は以前の名前（unknown_<スロット名>_savedata_）の控えも同じ系列として刈る。これも既定の
+                //（world_data.json 隣の）backups\ だけ。共有フォルダでは、名前の読めないセーブの控えと同じ名前になりうる。
+                bool defaultDir = string.IsNullOrWhiteSpace(s.BackupBaseFolderOverride);
                 if (s.AutoDeleteOldBackups)
                     PruneOld(destDir, prefix, s.BackupRetentionCount,
-                             string.IsNullOrWhiteSpace(s.BackupBaseFolderOverride) ? $"{player}_savedata_" : null);
+                             !defaultDir ? null : worldFile ? $"unknown_{slot}_savedata_" : standard ? $"{player}_savedata_" : null);
                 return true;
             }
             catch (Exception ex) { error = ex.Message; return false; }
@@ -223,10 +316,13 @@ namespace InstantaleSaveEditor
         public override string ToString() => Name;   // ComboBox はこの文字列を表示する
     }
 
-    // 設定ダイアログ（モーダル）。指定セクション（バックアップ / 言語 / その他）のみ表示する。OK で settings.json を保存する。
+    // 設定ダイアログ（モーダル）。指定セクション（バックアップ / 言語 / 全般 / ModLoader 連携）のみ表示する。OK で settings.json を保存する。
     internal sealed class SettingsForm : Form
     {
         private readonly Settings _s;
+        // 欄に見せる値。エディタを2つ開いているとき、もう一方が変えた項目は最新を見せる（Settings.Latest）。
+        // OK で欄の値を _s へ書く（見せた最新もこのとき取り込む）。言語は動いている画面の言語（_s）のまま。
+        private readonly Settings _view;
         private readonly string _originalLang;   // キャンセル時に言語プレビューを元へ戻すため保持
 
         private readonly CheckBox _autoBackup = new() { AutoSize = true };
@@ -266,6 +362,7 @@ namespace InstantaleSaveEditor
         public SettingsForm(Settings current, SettingsSection section)
         {
             _s = current;
+            _view = Settings.Latest(current) ?? current;
             _section = section;
             _originalLang = I18n.CurrentCode;
             StartPosition = FormStartPosition.CenterParent;
@@ -306,13 +403,14 @@ namespace InstantaleSaveEditor
         // 自フォームの可視文言を現在言語で再適用する。
         private void Localize()
         {
-            // タイトルは表示中のセクションに合わせる。
+            // タイトルは表示中のセクションに合わせる。Misc は表示・ゲームの場所・インベントリ・NPC の出力先をまとめた
+            // 画面なので「その他」ではなく「全般」と呼ぶ（メニューも同じ）。
             Text = _section switch
             {
                 SettingsSection.Backup => I18n.T("settings.group.backup"),
                 SettingsSection.Language => I18n.T("settings.group.language"),
                 SettingsSection.ModLoader => I18n.T("settings.group.modLoader"),
-                _ => I18n.T("settings.group.misc"),
+                _ => I18n.T("settings.group.general"),
             };
             _grpModLoader.Text = I18n.T("settings.group.modLoader");
             _lblModLoaderRoot.Text = I18n.T("settings.modLoaderRoot");
@@ -633,27 +731,27 @@ namespace InstantaleSaveEditor
             base.OnFormClosed(e);
         }
 
-        // 設定値をウィジェットへ反映する。
+        // 設定値をウィジェットへ反映する（もう一方のエディタが変えた項目は最新。_view）。
         private void LoadValues()
         {
-            _autoBackup.Checked = _s.AutoBackupEnabled;
-            _baseFolder.Text = _s.BackupBaseFolderOverride;
-            _autoDelete.Checked = _s.AutoDeleteOldBackups;
-            _retention.Value = Math.Clamp(_s.BackupRetentionCount, (int)_retention.Minimum, (int)_retention.Maximum);
+            _autoBackup.Checked = _view.AutoBackupEnabled;
+            _baseFolder.Text = _view.BackupBaseFolderOverride;
+            _autoDelete.Checked = _view.AutoDeleteOldBackups;
+            _retention.Value = Math.Clamp(_view.BackupRetentionCount, (int)_retention.Minimum, (int)_retention.Maximum);
 
             // 言語は PopulateLanguages() で現在コードに合わせて選択済み。
-            _sizeMode.SelectedIndex = _s.WindowSizeMode == WindowSizeMode.Fixed ? 1 : 0;
-            _fixedW.Value = Math.Clamp(_s.FixedWindowWidth, (int)_fixedW.Minimum, (int)_fixedW.Maximum);
-            _fixedH.Value = Math.Clamp(_s.FixedWindowHeight, (int)_fixedH.Minimum, (int)_fixedH.Maximum);
-            _rememberPos.Checked = _s.RememberWindowPosition;
-            _skipNpcImages.Checked = _s.SkipNpcImageLoading;
+            _sizeMode.SelectedIndex = _view.WindowSizeMode == WindowSizeMode.Fixed ? 1 : 0;
+            _fixedW.Value = Math.Clamp(_view.FixedWindowWidth, (int)_fixedW.Minimum, (int)_fixedW.Maximum);
+            _fixedH.Value = Math.Clamp(_view.FixedWindowHeight, (int)_fixedH.Minimum, (int)_fixedH.Maximum);
+            _rememberPos.Checked = _view.RememberWindowPosition;
+            _skipNpcImages.Checked = _view.SkipNpcImageLoading;
 
-            _assetRoot.Text = _s.GameAssetRoot;
-            _modLoaderRoot.Text = _s.ModLoaderRoot;
-            _invCols.Value = Math.Clamp(_s.InventoryGridColumns, (int)_invCols.Minimum, (int)_invCols.Maximum);
-            _invRows.Value = Math.Clamp(_s.InventoryGridRows, (int)_invRows.Minimum, (int)_invRows.Maximum);
+            _assetRoot.Text = _view.GameAssetRoot;
+            _modLoaderRoot.Text = _view.ModLoaderRoot;
+            _invCols.Value = Math.Clamp(_view.InventoryGridColumns, (int)_invCols.Minimum, (int)_invCols.Maximum);
+            _invRows.Value = Math.Clamp(_view.InventoryGridRows, (int)_invRows.Minimum, (int)_invRows.Maximum);
 
-            _npcPerWorld.Checked = _s.NpcExportPerWorld;
+            _npcPerWorld.Checked = _view.NpcExportPerWorld;
         }
 
         // ウィジェットの値を設定へ書き戻す。

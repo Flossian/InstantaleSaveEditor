@@ -106,9 +106,8 @@ namespace InstantaleSaveEditor
         {
             var jsonEntry = zip.GetEntry("facility.json")
                 ?? throw new InvalidDataException(I18n.T("facpkg.err.noJson"));
-            JsonObject wrapper;
-            using (var r = new StreamReader(jsonEntry.Open(), Encoding.UTF8))
-                wrapper = JsonNode.Parse(r.ReadToEnd())?.AsObject();
+            // 本体の JSON にも上限を付ける（膨らませた facility.json の zip を置くだけで、一覧を作るときに全部展開されないように）。
+            var wrapper = JsonNode.Parse(ZipSafe.ReadAllText(jsonEntry))?.AsObject();
             if (wrapper == null || J.Str(wrapper, "format") != Format)
                 throw new InvalidDataException(I18n.T("facpkg.err.badFormat"));
             return wrapper;

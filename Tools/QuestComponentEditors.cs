@@ -1,8 +1,10 @@
 // クエスト部品（敵・ボス・イベント）のGUI編集ダイアログ。QuestCreator の「編集」ボタンから開く。
 //   EnemyEditDialog      … 敵/ボス1体（type ＋ data の基本情報・特性・スキル一覧・ドロップ品一覧）
 //   EnemySkillEditDialog … 敵スキル1件。effects は既存 EffectEditDialog を流用する
-//                          （プレイヤースキルと違い current_uses / usefulness を持たないため SkillEditDialog とは別）
-//   DropEditDialog       … ドロップ品1件（item_category は FieldOptions の item_type / item_sub_type.*（無ければ item_detail.*）を候補に使う）
+//                          （usefulness を持たないため SkillEditDialog とは別。current_uses（残り回数）は
+//                           戦った後の敵だけが持つ項目で、欄は出さない。max_uses を変えたときだけ新しい上限にそろえる）
+//   DropEditDialog       … ドロップ品1件（item_category は FieldOptions の item_type / item_sub_type.*（無ければ item_detail.*）を候補に使う。
+//                          詳細分類は空では OK させず、候補のある分類で候補外なら確認する。value は無ければ書かない）
 //   EventEditDialog      … イベント1件（event_name / category / event_description）
 // いずれも渡された JsonObject の複製へ書き戻し、OK 時のみ ResultNode を返す（キャンセルで無変更）。
 // 既知フィールドだけを上書きするため、元データの未知キーは保持される。
@@ -294,6 +296,10 @@ namespace InstantaleSaveEditor
                 _sk["description"] = LineEnds.FromBox(_desc.Text);
                 _sk["element"] = _element.Text;
                 _sk["skill_type"] = _type.Text;
+                // 上限を変えたら、残り回数（戦った後の敵だけが持つ）も新しい上限にそろえる。
+                // 古い残りのままだと、増やしても使い切ったまま・減らすと上限を超える。項目が無ければ足さない。
+                bool maxChanged = J.Int(_sk, "max_uses", long.MinValue) != mx;
+                if (maxChanged && _sk.ContainsKey("current_uses")) _sk["current_uses"] = mx;
                 _sk["max_uses"] = mx;
                 ResultNode = _sk;
                 DialogResult = DialogResult.OK; Close();
@@ -311,13 +317,13 @@ namespace InstantaleSaveEditor
         }
         private void AddEffect()
         {
-            using var d = new EffectEditDialog(I18n.T("effect.addTitle"), null);
+            using var d = new EffectEditDialog(I18n.T("effect.addTitle"), null, forEnemy: true);
             if (d.ShowDialog(this) == DialogResult.OK) { _effects.Add(d.ResultNode); RefreshEffects(); }
         }
         private void EditEffect()
         {
             int i = _effList.SelectedIndex; if (i < 0 || i >= _effects.Count) return;
-            using var d = new EffectEditDialog(I18n.T("effect.editTitle"), _effects[i] as JsonObject);
+            using var d = new EffectEditDialog(I18n.T("effect.editTitle"), _effects[i] as JsonObject, forEnemy: true);
             if (d.ShowDialog(this) == DialogResult.OK) { _effects[i] = d.ResultNode; RefreshEffects(); }
         }
         private void DeleteEffect()
@@ -357,12 +363,12 @@ namespace InstantaleSaveEditor
 
             _name.Text = J.Str(_drop, "item_name");
             _desc.Text = LineEnds.ToBox(J.Str(_drop, "description"));
-            _appearance.Text = J.Str(_drop, "item_appearance");
+            _appearance.Text = LineEnds.ToBox(J.Str(_drop, "item_appearance"));
             _catType.Text = J.Str(cat, "type", src == null ? "material" : "");
             RefreshSubTypes();
             _catSub.Text = J.Str(cat, "sub_type");
             _rarity.Text = J.Str(_drop, "rarity", src == null ? "common" : "");
-            _value.Text = J.Int(_drop, "value").ToString();
+            _value.Text = ValueText(_drop);
 
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoScroll = true, Padding = new Padding(8) };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
@@ -385,15 +391,45 @@ namespace InstantaleSaveEditor
         // （weapon は item_detail が "small_weapon" だが sub_type は "small"。ゲームが
         //  Data\item_embeddings\{sub_type}_weapon.json を引くため接尾辞付きだと落ちる）。
         // そのため item_sub_type.<type> を優先し、無い種別だけ item_detail.<type> を流用する。
+        // 分類を変えて、入っていた詳細分類が新しい分類の候補に合わなければ空にして選び直させる
+        // （weapon の "small" を残したまま wearable にする、などを防ぐ）。候補の無い分類では判断できないので残す。
         private void RefreshSubTypes()
         {
             string cur = _catSub.Text;
             string type = _catType.Text.Trim();
-            var opts = FieldOptions.Get("item_sub_type." + type);
-            if (opts.Count == 0) opts = FieldOptions.Get("item_detail." + type);
+            var opts = SubTypeOptions(type);
             _catSub.Items.Clear();
             _catSub.Items.AddRange(opts.ToArray());
-            _catSub.Text = cur;
+            _catSub.Text = FitsType(type, cur.Trim()) ? cur : "";
+        }
+
+        // 分類 type の詳細分類の候補（item_sub_type.<type> を優先し、無ければ item_detail.<type>）。無ければ空。
+        internal static IReadOnlyList<string> SubTypeOptions(string type)
+        {
+            if (string.IsNullOrEmpty(type)) return Array.Empty<string>();
+            var opts = FieldOptions.Get("item_sub_type." + type);
+            return opts.Count > 0 ? opts : FieldOptions.Get("item_detail." + type);
+        }
+
+        // 詳細分類 sub が分類 type に合うか。空は合うとみなす（空のまま OK させないのは OK 側で見る）。
+        // 候補の無い分類は判断できないので合うとみなす。接尾辞付き（"long_weapon"）は素の形に直して比べる。
+        internal static bool FitsType(string type, string sub)
+        {
+            if (string.IsNullOrEmpty(sub)) return true;
+            var opts = SubTypeOptions(type);
+            if (opts.Count == 0) return true;
+            return opts.Contains(sub, StringComparer.Ordinal)
+                || opts.Contains(NormalizeSubType(type, sub), StringComparer.Ordinal);
+        }
+
+        // value 欄に出す文字列。項目が無い・null なら空（ゲームが依頼の難易度などから決める。0 と出すと
+        // OK で 0 が書かれ、最低の段階に固定されるため）。
+        private static string ValueText(JsonObject drop)
+        {
+            if (drop == null || !drop.TryGetPropertyValue("value", out var n) || n == null) return "";
+            long v = J.Int(drop, "value", long.MinValue);
+            if (v != long.MinValue) return v.ToString();
+            return n is JsonValue jv && jv.TryGetValue<string>(out var s) ? s : n.ToJsonString();
         }
 
         // "_{type}" 付きの item_detail 名（例: type=weapon の "long_weapon"）を、剥がすと候補に一致する場合のみ
@@ -416,15 +452,39 @@ namespace InstantaleSaveEditor
             var cancel = new Button { Text = I18n.T("btn.cancel"), Dock = DockStyle.Right, Width = 90 };
             ok.Click += (_, _) =>
             {
-                if (!SkillEditDialog.TryInt(_value, "drop.field.value", out long v)) return;
+                // value は空なら書かない（項目を消す）。空以外は整数だけ受ける。
+                bool hasValue = _value.Text.Trim().Length > 0;
+                long v = 0;
+                if (hasValue)
+                {
+                    _value.Text = _value.Text.Trim();
+                    if (!SkillEditDialog.TryInt(_value, "drop.field.value", out v)) return;
+                }
+                // 詳細分類: ゲームはこの名前で Data\item_embeddings\ のファイルを引くため、空や分類と合わない値では落ちうる。
+                string type = _catType.Text.Trim();
+                string sub = NormalizeSubType(type, _catSub.Text.Trim());
+                if (sub.Length == 0)
+                {
+                    MessageBox.Show(this, I18n.T("drop.errSubTypeEmpty"), I18n.T("title.inputError"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    _catSub.Focus();
+                    return;
+                }
+                if (!FitsType(type, sub)
+                    && MessageBox.Show(this, I18n.T("drop.confirmSubTypeUnknown", sub, type), I18n.T("title.confirm"),
+                           MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                {
+                    _catSub.Focus();
+                    return;
+                }
                 _drop["item_name"] = _name.Text;
                 _drop["description"] = LineEnds.FromBox(_desc.Text);
-                _drop["item_appearance"] = _appearance.Text;
+                _drop["item_appearance"] = LineEnds.FromBox(_appearance.Text);
                 var cat = J.Obj(_drop, "item_category"); if (cat == null) { cat = new JsonObject(); _drop["item_category"] = cat; }
                 cat["type"] = _catType.Text;
-                cat["sub_type"] = NormalizeSubType(_catType.Text.Trim(), _catSub.Text.Trim());
+                cat["sub_type"] = sub;
                 _drop["rarity"] = _rarity.Text;
-                _drop["value"] = v;
+                if (hasValue) _drop["value"] = v;
+                else _drop.Remove("value");
                 ResultNode = _drop;
                 DialogResult = DialogResult.OK; Close();
             };

@@ -61,8 +61,12 @@ namespace InstantaleSaveEditor
         // 言語に依存する文言を適用する。
         private void Localize() => _warn.Text = I18n.T("vars.warning");
 
-        // 言語切替時に注意書きとグループを作り直す。
-        private void OnLanguageChanged() { Localize(); if (_root != null) Bind(_root); }
+        // パーティの出し入れの直前・直後に呼ぶ（ObjectForm へ渡す）。MainForm がワールドタブとつなぐ。
+        public Func<bool> PartyChanging { get; set; }
+        public Action PartyChanged { get; set; }
+
+        // 言語切替時に注意書きとグループを作り直す。入力を先に確定し、型エラーがあれば作り直さない。
+        private void OnLanguageChanged() { Localize(); if (_root != null && Apply()) Bind(_root); }
 
         protected override void Dispose(bool disposing)
         {
@@ -71,9 +75,21 @@ namespace InstantaleSaveEditor
         }
 
         // game_variables をバインド。無ければグループを隠して案内を出す。
+        // Bind した時の NPC の顔ぶれ。パーティ欄の候補はそのとき作るので、ワールドタブで増減したら作り直す。
+        private string _npcStamp;
+        private static string NpcStamp(JsonObject root) => string.Join(",", J.Obj(root, "npcs")?.Select(p => p.Key) ?? Enumerable.Empty<string>());
+
+        // NPC が増えた・減ったなら、入力を確定してから作り直す（パーティ欄の候補を今の NPC にする）。このタブを開くときに呼ぶ。
+        public void RefreshIfNpcsChanged()
+        {
+            if (_root == null || NpcStamp(_root) == _npcStamp || !Apply()) return;
+            Bind(_root);
+        }
+
         public void Bind(JsonObject root)
         {
             _root = root;
+            _npcStamp = NpcStamp(root);
             // 破棄はフォーカス中の入力欄に Leave を発火させ、コミット処理が走る。旧レコードの
             // 入力値が書き込まれるのを防ぐため、先に各フォームのバインドを外す（Clear() が行う）。
             foreach (var f in _forms) f.Clear();
@@ -113,6 +129,8 @@ namespace InstantaleSaveEditor
             form.PartyNpcIsDead = ResolveNpcIsDead;
             form.PartyNpcCandidates = NpcCandidates;
             form.PartyNpcResolver = id => J.Obj(_root, "npcs")?[id] as JsonObject;
+            form.PartyChanging = () => PartyChanging?.Invoke() ?? true;
+            form.PartyChanged = () => PartyChanged?.Invoke();
             form.GameLanguage = GameText.LanguageOf(_root);
             form.Bind(gv, keyOrder: keyList);
             group.Content.Controls.Add(form);

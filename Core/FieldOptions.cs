@@ -52,8 +52,18 @@ namespace InstantaleSaveEditor
             var dict = new Dictionary<string, string[]>(StringComparer.Ordinal);
             MergeInto(dict, Parse(LoadEmbedded()));   // 既定
             MergeInto(dict, Parse(LoadExternal()));   // 外部の候補を追記
+            foreach (var (field, olds) in Obsolete)
+                if (dict.TryGetValue(field, out var vals))
+                    dict[field] = vals.Where(v => !olds.Contains(v, StringComparer.Ordinal)).ToArray();
             return dict;
         }
+
+        // 以前の既定にあったが誤りだった候補。古い外部ファイルから追記されても候補に出さない。
+        // category の young_boy / young_girl はゲームに無い綴り（正しくは空白区切りの young boy / young girl）。
+        private static readonly (string field, string[] values)[] Obsolete =
+        {
+            ("category", new[] { "young_boy", "young_girl" }),
+        };
 
         // 外部ファイルの候補は「差し替え」ではなく既定への追記としてマージする（重複は除く・既定の順を先に保つ）。
         // 差し替えにすると、ゲーム側の更新で増えた候補（例: facility_type の free）が、

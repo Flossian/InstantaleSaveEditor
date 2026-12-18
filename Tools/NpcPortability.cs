@@ -96,9 +96,8 @@ namespace InstantaleSaveEditor
             using var zip = ZipFile.OpenRead(zipPath);
             var jsonEntry = zip.GetEntry("npc.json")
                 ?? throw new InvalidDataException(I18n.T("npcpkg.err.noJson"));
-            JsonObject wrapper;
-            using (var r = new StreamReader(jsonEntry.Open(), Encoding.UTF8))
-                wrapper = JsonNode.Parse(r.ReadToEnd())?.AsObject();
+            // 本体の JSON にも上限を付ける（膨らませた npc.json の zip を置くだけで、一覧を作るときに全部展開されないように）。
+            var wrapper = JsonNode.Parse(ZipSafe.ReadAllText(jsonEntry))?.AsObject();
             if (wrapper == null || J.Str(wrapper, "format") != Format)
                 throw new InvalidDataException(I18n.T("npcpkg.err.badFormat"));
             var npc = J.Obj(wrapper, "npc");
@@ -119,13 +118,16 @@ namespace InstantaleSaveEditor
         public static string SafeFileName(string s) => SafePath.FileName(s, "npc");
 
         // ---------------- エクスポート ----------------
-        // NPC 本体 + characters/{名前}/*.png を destZip に書き出す。
-        public static void Export(JsonObject npc, string worldDir, string sourceWorld, string originalId, string destZip)
+        // NPC 本体 + characters/{名前}/*.png を destZip に書き出す。返り値は入れた画像の数。
+        public static int Export(JsonObject npc, string worldDir, string sourceWorld, string originalId, string destZip)
         {
             string name = J.Str(npc, "name");
             // 名前は開いたワールド JSON 由来。ゲームがフォルダ名を作るのと同じ規則で引く。
             string charDir = (worldDir != null && name.Length > 0)
                 ? SafePath.GameDir(Path.Combine(worldDir, "characters"), name) : null;
+            // 名前のフォルダが無ければ、image_src が指す画像のフォルダ（別の PC のパスなら手元に読み替えたもの）。
+            if (worldDir != null && (charDir == null || !Directory.Exists(charDir)))
+                charDir = ImageFolderOf(npc, worldDir) ?? charDir;
 
             var clone = (JsonObject)npc.DeepClone();
             SanitizeForExport(clone);
@@ -146,9 +148,25 @@ namespace InstantaleSaveEditor
             using (var w = new StreamWriter(entry.Open(), new UTF8Encoding(false)))
                 w.Write(wrapper.ToJsonString(Codec.Pretty));
 
+            int images = 0;
             if (charDir != null && Directory.Exists(charDir))
                 foreach (var file in Directory.EnumerateFiles(charDir, "*.png"))
-                    zip.CreateEntryFromFile(file, "images/" + Path.GetFileName(file));
+                { zip.CreateEntryFromFile(file, "images/" + Path.GetFileName(file)); images++; }
+            return images;
+        }
+
+        // image_src が指す画像のうち、手元で見つかった最初のもののフォルダ。見つからなければ null。
+        private static string ImageFolderOf(JsonObject npc, string worldDir)
+        {
+            if (J.Obj(npc, "image_src") is not JsonObject src) return null;
+            foreach (var kv in src)
+            {
+                if (kv.Value is not JsonValue v || !v.TryGetValue<string>(out var path) || string.IsNullOrEmpty(path)) continue;
+                string found = Path.IsPathRooted(path) && File.Exists(path) ? path
+                    : ImagePathRepair.LocalPath(path, worldDir, J.Str(npc, "name"));
+                if (found != null) return Path.GetDirectoryName(found);
+            }
+            return null;
         }
 
         // エクスポート用にNPCを加工する（取込先で持ち越したくない固有状態を初期化する）。
@@ -170,9 +188,8 @@ namespace InstantaleSaveEditor
             using var zip = ZipFile.OpenRead(zipPath);
             var jsonEntry = zip.GetEntry("npc.json")
                 ?? throw new InvalidDataException(I18n.T("npcpkg.err.noJson"));
-            JsonObject wrapper;
-            using (var r = new StreamReader(jsonEntry.Open(), Encoding.UTF8))
-                wrapper = JsonNode.Parse(r.ReadToEnd())?.AsObject();
+            // 本体の JSON にも上限を付ける（膨らませた npc.json の zip を置くだけで、一覧を作るときに全部展開されないように）。
+            var wrapper = JsonNode.Parse(ZipSafe.ReadAllText(jsonEntry))?.AsObject();
             if (wrapper == null || J.Str(wrapper, "format") != Format)
                 throw new InvalidDataException(I18n.T("npcpkg.err.badFormat"));
             if (wrapper["npc"] is not JsonObject npc)
@@ -192,24 +209,37 @@ namespace InstantaleSaveEditor
             return pkg;
         }
 
-        // 画像を対象キャラフォルダへ書き出し、image_src を貼り替える。charDir が null なら image_src を消す。
-        public static void PlaceImages(JsonObject npc, string charDir, Dictionary<string, byte[]> images)
+        // 画像を対象キャラフォルダへ書き出す。上書きする画像は image_backup へ控え、戻し方を undo に積む。
+        private static void PlaceImages(string charDir, Dictionary<string, byte[]> images, DiskUndo undo)
         {
-            if (charDir != null)
+            bool created = !Directory.Exists(charDir);
+            Directory.CreateDirectory(charDir);
+            if (created) undo.Add(() => Directory.Delete(charDir));   // 中のファイルは先に消えている
+
+            // zip のエントリ名は信頼できない（Unix 製 zip では ZipArchiveEntry.Name に "\" が残り、
+            // "..\..\evil.png" のような値で charDir の外へ書けてしまう）。ファイル名だけに落とす。
+            var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in images)
             {
-                Directory.CreateDirectory(charDir);
-                // zip のエントリ名は信頼できない（Unix 製 zip では ZipArchiveEntry.Name に "\" が残り、
-                // "..\..\evil.png" のような値で charDir の外へ書けてしまう）。ファイル名だけに落とす。
-                foreach (var kv in images)
-                {
-                    string file = SafePath.FileName(kv.Key, null);
-                    if (file == null) continue;
-                    string dest = SafePath.ResolveUnder(charDir, file);
-                    if (dest == null) continue;
-                    File.WriteAllBytes(dest, kv.Value);
-                }
+                string file = SafePath.FileName(kv.Key, null);
+                if (file == null) continue;
+                string dest = SafePath.ResolveUnder(charDir, file);
+                if (dest == null) continue;
+                byte[] old = File.Exists(dest) ? File.ReadAllBytes(dest) : null;
+                undo.Add(() => { if (old != null) File.WriteAllBytes(dest, old); else File.Delete(dest); });
+                ImageBackup.Write(dest, kv.Value);
+                placed.Add(file);
             }
-            RewriteImageSrc(npc, charDir);
+
+            // 縮小色だけが新しくなると、前の人の退避画像が「元の縮小色」として残り、次の切替で戻ってしまう。
+            string stale = Path.Combine(charDir, NpcImagePanel.BackupFile);
+            if (placed.Contains("reduced_color_image.png") && !placed.Contains(NpcImagePanel.BackupFile) && File.Exists(stale))
+            {
+                byte[] old = File.ReadAllBytes(stale);
+                ImageBackup.Keep(stale);
+                undo.Add(() => File.WriteAllBytes(stale, old));
+                File.Delete(stale);
+            }
         }
 
         // image_src の各パス(文字列値)を charDir/{元ファイル名} へ貼り替える。charDir が null なら null にする。
@@ -230,35 +260,55 @@ namespace InstantaleSaveEditor
             return cur.ToString();
         }
 
-        // 既存 NPC をリネームする(name 変更・画像フォルダ改名・image_src 貼り替え)。
-        public static void RenameNpcOnDisk(JsonObject npc, string worldDir, string newName)
+        // 画像フォルダの改名（renames＝既存 NPC と新しい名前）と、取り込む画像の展開をまとめて行う。
+        // フォルダ名はゲームと同じ規則で名前から作る（名前に < > : " 等が入ってもゲームと同じ場所を指す）。
+        // 途中で失敗したら、そこまでの変更を戻してから例外を通す（戻し切れなければ restored=false）。
+        // データ（npcs）には触らない。返り値は、改名できた NPC の新しい画像フォルダ（元が無かった人は含まない）。
+        public static Dictionary<JsonObject, string> ApplyImages(string worldDir, string incomingName,
+            Dictionary<string, byte[]> images, List<(JsonObject npc, string newName)> renames, out bool restored)
         {
-            string oldName = J.Str(npc, "name");
-            npc["name"] = newName;
-            if (worldDir == null) return;
+            restored = true;
+            var moved = new Dictionary<JsonObject, string>();
             string baseDir = Path.Combine(worldDir, "characters");
-            // フォルダ名はゲームと同じ規則で名前から作る（名前に < > : " 等が入ってもゲームと同じ場所を指す）。
-            string oldDir = SafePath.GameDir(baseDir, oldName);
-            string newDir = Path.Combine(baseDir, SafePath.GameName(newName));
+            var undo = new DiskUndo();
             try
             {
-                if (Directory.Exists(oldDir) && !Directory.Exists(newDir))
-                    Directory.Move(oldDir, newDir);
+                // 同名の NPC どうしは1つのフォルダを共有している。最初の1人へ移し、2人目からは移動先を複製する。
+                var newHome = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (npc, newName) in renames)
+                {
+                    string oldDir = SafePath.GameDir(baseDir, J.Str(npc, "name"));
+                    string newDir = Path.Combine(baseDir, SafePath.GameName(newName));
+                    if (newHome.TryGetValue(oldDir, out string home))
+                    {
+                        undo.Add(() => { if (Directory.Exists(newDir)) Directory.Delete(newDir, recursive: true); });
+                        Directory.CreateDirectory(newDir);
+                        foreach (var f in Directory.GetFiles(home)) File.Copy(f, Path.Combine(newDir, Path.GetFileName(f)));
+                    }
+                    else if (Directory.Exists(oldDir))
+                    {
+                        Directory.Move(oldDir, newDir);
+                        undo.Add(() => Directory.Move(newDir, oldDir));
+                        newHome[oldDir] = newDir;
+                    }
+                    else continue;   // 元から画像が無い
+                    moved[npc] = newDir;
+                }
+                PlaceImages(Path.Combine(baseDir, SafePath.GameName(incomingName)), images, undo);
+                return moved;
             }
-            catch { }
-            RewriteImageSrc(npc, newDir);
+            catch { restored = undo.Run(); throw; }
         }
 
-        // 対象ワールドに同名 NPC が存在するか(npcs の name 一致のみで判定)。
-        // 画像フォルダは NPC が居なければ参照されないため、フォルダの有無は判定に含めない。
-        public static bool NameExists(JsonObject npcs, string name, string exceptId = null)
-        {
-            if (string.IsNullOrEmpty(name)) return false;
-            foreach (var kv in npcs)
-                if (kv.Key != exceptId && kv.Value is JsonObject o && J.Str(o, "name") == name)
-                    return true;
-            return false;
-        }
+        // 名前が違っても、ゲームの規則で同じ画像フォルダになるか（Windows は大文字小文字を区別しない）。
+        public static bool SameFolder(string a, string b)
+            => string.Equals(SafePath.GameName(a), SafePath.GameName(b), StringComparison.OrdinalIgnoreCase);
+
+        // 同じ画像フォルダを使う NPC が居るか。
+        // フォルダだけが残っていても、使う人が居なければ重複には数えない（上書き前の画像は控える）。
+        public static bool NameExists(JsonObject npcs, string name)
+            => !string.IsNullOrEmpty(name) && npcs != null
+               && npcs.Any(p => p.Value is JsonObject o && SameFolder(J.Str(o, "name"), name));
     }
 
     // ---------------- インポート設定ダイアログ ----------------
@@ -285,7 +335,7 @@ namespace InstantaleSaveEditor
         private readonly CheckBox _chkRelationship = new() { Text = I18n.T("npcimport.inheritRel"), AutoSize = true, Checked = true };
         private readonly CheckBox _chkLifeLog = new() { Text = I18n.T("npcimport.inheritLog"), AutoSize = true, Checked = true };
 
-        private readonly GroupBox _grpCollision = new() { Text = I18n.T("npcimport.collision"), Dock = DockStyle.Fill, Visible = false, Height = 160 };
+        private readonly GroupBox _grpCollision = new() { Text = I18n.T("npcimport.collision"), Dock = DockStyle.Fill, Visible = false, Height = 210 };
         private readonly RadioButton _rbRenameNew = new() { Text = I18n.T("npcimport.renameNew"), AutoSize = true, Checked = true };
         private readonly RadioButton _rbRenameExisting = new() { Text = I18n.T("npcimport.renameExisting"), AutoSize = true };
         private readonly RadioButton _rbOverwrite = new() { Text = I18n.T("npcimport.overwrite"), AutoSize = true };
@@ -306,7 +356,7 @@ namespace InstantaleSaveEditor
             _areas = J.Obj(_root, "areas"); _npcs = J.Obj(_root, "npcs"); _index = J.Obj(_root, "index");
 
             Text = I18n.T("npcimport.title");
-            Width = 860; Height = 600; StartPosition = FormStartPosition.CenterParent;
+            Width = 860; Height = 660; StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false; MaximizeBox = false;
 
             // 左：一覧 / 右：プレビュー＋設定＋ボタン
@@ -458,16 +508,32 @@ namespace InstantaleSaveEditor
             InitCollisionForPackage();
         }
 
+        private bool _clashPlayer;   // 取り込む NPC が主人公と同じ画像フォルダになる
+
+        // 主人公と同じ画像フォルダ（characters\{名前}\）になる名前か。主人公は npcs に居ないので別に見る。
+        private bool IsPlayerName(string name)
+            => J.Str(J.Obj(_root, "player_data"), "name") is { Length: > 0 } p && NpcPortability.SameFolder(p, name);
+
+        // 既に使われている名前か（NPC・主人公）。
+        private bool NameTaken(string name) => IsPlayerName(name) || NpcPortability.NameExists(_npcs, name);
+
+        // その名前の画像フォルダが既にあるか。改名先に使うと、残っていた別の人の画像と混ざる。
+        private bool FolderTaken(string name)
+            => _worldDir != null && Directory.Exists(Path.Combine(_worldDir, "characters", SafePath.GameName(name)));
+
         // 選択中パッケージの名前重複を判定し、解決UIの初期状態を整える。
         private void InitCollisionForPackage()
         {
             if (_pkg == null) { _grpCollision.Visible = false; UpdateCollisionUi(); return; }
-            bool collide = NpcPortability.NameExists(_npcs, _pkg.OriginalName);
+            _clashPlayer = IsPlayerName(_pkg.OriginalName);
+            bool collide = _clashPlayer || NpcPortability.NameExists(_npcs, _pkg.OriginalName);
             _grpCollision.Visible = collide;
             _rbRenameNew.Checked = true;
-            _tbName.Text = collide ? SuggestFree(_pkg.OriginalName) : _pkg.OriginalName;
+            // 主人公の画像と名前は動かせないので、取り込む側の名前を変えるしかない。
+            _rbRenameExisting.Enabled = _rbOverwrite.Enabled = !_clashPlayer;
+            _tbName.Text = collide ? SuggestFree(_pkg.OriginalName, avoidFolder: false) : _pkg.OriginalName;
             if (collide)
-                _tbExistingNew.Text = SuggestFree(_pkg.OriginalName + I18n.T("npcimport.oldSuffix"));
+                _tbExistingNew.Text = SuggestFree(_pkg.OriginalName + I18n.T("npcimport.oldSuffix"), avoidFolder: true);
             UpdateCollisionUi();
         }
 
@@ -528,15 +594,15 @@ namespace InstantaleSaveEditor
             _tbExistingNew.Enabled = renameExisting;
             if (renameExisting || overwrite) _tbName.Text = _pkg.OriginalName;
             int dup = _npcs == null ? 0
-                : _npcs.Count(p => p.Value is JsonObject o && J.Str(o, "name") == _pkg.OriginalName);
+                : _npcs.Count(p => p.Value is JsonObject o && NpcPortability.SameFolder(J.Str(o, "name"), _pkg.OriginalName));
             _lblOverwrite.Text = overwrite
                 ? (dup > 1 ? I18n.T("npcimport.dupOverwrite", dup) : "")
                 : "";
-            _lblWarn.Text = renameExisting
-                ? I18n.T("npcimport.warnRename")
-                : overwrite
-                ? I18n.T("npcimport.warnOverwrite")
-                : "";
+            string warn = renameExisting ? I18n.T("npcimport.warnRename")
+                        : overwrite ? I18n.T("npcimport.warnOverwrite")
+                        : _clashPlayer ? I18n.T("npcimport.warnPlayer") : "";
+            if ((renameExisting || overwrite) && _worldDir != null) warn += "\n" + I18n.T("npcimport.warnImages");
+            _lblWarn.Text = warn;
         }
 
         private Control BuildButtons()
@@ -559,18 +625,21 @@ namespace InstantaleSaveEditor
         }
 
         // 重複しない名前候補を返す（base, base(2), base(3)...）。
-        private string SuggestFree(string baseName)
+        // avoidFolder なら、画像フォルダだけが残っている名前も避ける。
+        private string SuggestFree(string baseName, bool avoidFolder)
         {
-            if (!NpcPortability.NameExists(_npcs, baseName)) return baseName;
+            bool Free(string s) => !NameTaken(s) && !(avoidFolder && FolderTaken(s));
+            if (Free(baseName)) return baseName;
             for (int i = 2; i < 100; i++)
             {
                 string cand = $"{baseName}({i})";
-                if (!NpcPortability.NameExists(_npcs, cand)) return cand;
+                if (Free(cand)) return cand;
             }
             return baseName + "(" + Guid.NewGuid().ToString("N")[..4] + ")";
         }
 
         // 入力を検証し、NPC を world へ挿入する。
+        // 画像（ディスク）を先に書き、成功してからデータを変える。失敗したら何も変わっていない状態に戻る。
         private void Create()
         {
             if (_pkg == null)
@@ -588,7 +657,9 @@ namespace InstantaleSaveEditor
             if (overwrite)
             {
                 incomingName = _pkg.OriginalName;
-                overwriteId = _npcs.FirstOrDefault(p => p.Value is JsonObject o && J.Str(o, "name") == incomingName).Key;
+                // 同じ名前の人を優先し、居なければ同じ画像フォルダになる名前の人。
+                overwriteId = _npcs.FirstOrDefault(p => p.Value is JsonObject o && J.Str(o, "name") == incomingName).Key
+                           ?? _npcs.FirstOrDefault(p => p.Value is JsonObject o && NpcPortability.SameFolder(J.Str(o, "name"), incomingName)).Key;
                 if (overwriteId == null)
                 { MessageBox.Show(this, I18n.T("npcimport.errOverwriteNotFound", incomingName)); return; }
             }
@@ -598,57 +669,98 @@ namespace InstantaleSaveEditor
                 existingNewName = _tbExistingNew.Text.Trim();
                 if (string.IsNullOrEmpty(existingNewName))
                 { MessageBox.Show(this, I18n.T("npcimport.errExistingName")); return; }
-                if (NpcPortability.NameExists(_npcs, existingNewName))
+                if (NameTaken(existingNewName))
                 { MessageBox.Show(this, I18n.T("npcimport.errNameTaken2", existingNewName)); return; }
+                if (FolderTaken(existingNewName))
+                { MessageBox.Show(this, I18n.T("npcimport.errFolderTaken", existingNewName)); return; }
             }
             else
             {
                 incomingName = _tbName.Text.Trim();
                 if (string.IsNullOrEmpty(incomingName))
                 { MessageBox.Show(this, I18n.T("npcimport.errIncomingName")); return; }
-                if (NpcPortability.NameExists(_npcs, incomingName))
+                if (IsPlayerName(incomingName))
+                { MessageBox.Show(this, I18n.T("npcimport.warnPlayer")); return; }
+                if (NameTaken(incomingName))
                 { MessageBox.Show(this, I18n.T("npcimport.errNameTaken", incomingName)); return; }
             }
 
-            // 既存NPCのリネーム（同名すべて）。フォルダ移動は最初の1件で済み、以降は image_src のみ更新。
+            // 既存NPCのリネーム（同名すべて）の割り当て。
             // 元々同名の NPC が複数いる場合、全員を同じ新名にすると別の重複を作ってしまうため連番で分ける。
+            var renames = new List<(JsonObject npc, string newName)>();
             if (renameExisting)
-                foreach (var kv in _npcs.Where(p => p.Value is JsonObject o && J.Str(o, "name") == _pkg.OriginalName).ToList())
+                foreach (var kv in _npcs)
                 {
+                    if (kv.Value is not JsonObject o || !NpcPortability.SameFolder(J.Str(o, "name"), _pkg.OriginalName)) continue;
                     string newName = existingNewName;
-                    for (int i = 2; NpcPortability.NameExists(_npcs, newName) && i < 1000; i++)
+                    for (int i = 2; NameTaken(newName) || FolderTaken(newName) || renames.Any(x => NpcPortability.SameFolder(x.newName, newName)); i++)
                         newName = $"{existingNewName}({i})";
-                    NpcPortability.RenameNpcOnDisk(kv.Value.AsObject(), _worldDir, newName);
+                    renames.Add((o, newName));
                 }
 
+            // 画像（フォルダの改名・展開）。incomingName は zip の original_name 由来のことがある
+            //（衝突が無いと入力欄は非表示のまま）ため、フォルダ名は ApplyImages が GameName で安全な名前にする。
+            var moved = new Dictionary<JsonObject, string>();
+            if (_worldDir != null)
+            {
+                bool restored = true;
+                try { moved = NpcPortability.ApplyImages(_worldDir, incomingName, _pkg.Images, renames, out restored); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, I18n.T("npcimport.errImageExtract") + "\n" + ex.Message
+                        + (restored ? "" : "\n\n" + I18n.T("npcimport.errUndo")), I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+            }
+
+            // ここからデータの変更。
+            // 画像フォルダの無かった人も、新しい名前のフォルダへ張り替える。元の名前のままだと、
+            // そこへ取り込んだ NPC の画像が書かれ、その絵を指してしまう。
+            foreach (var (o, newName) in renames)
+            {
+                o["name"] = newName;
+                if (moved.TryGetValue(o, out string dir)) NpcPortability.RewriteImageSrc(o, dir);
+                else if (_worldDir != null)
+                    NpcPortability.RewriteImageSrc(o, Path.Combine(_worldDir, "characters", SafePath.GameName(newName)));
+            }
+
             // 取込NPCの組み立て。上書き時は既存 id を再利用する。
-            var npc = _pkg.Npc;
+            var npc = (JsonObject)_pkg.Npc.DeepClone();
             string newId = overwrite ? overwriteId : NpcPortability.NextNpcId(_index, _npcs);
             npc["id"] = newId;
             npc["name"] = incomingName;
+            // 上書きする人がいま仲間なら、仲間のまま入れ替える（名簿には残るので、印と居場所も今のままにする）。
+            var oldNpc = overwrite ? _npcs[overwriteId] as JsonObject : null;
+            bool inParty = overwrite && (J.Arr(J.Obj(_root, "game_variables"), "party")?.Any(x => x?.ToString() == overwriteId) ?? false);
             // 施設未選択は空文字ではなく null（実 NPC のスキーマは未設定を null で持つ。PlayerToNpc と同じ規則）。
             npc["current_area"] = areaId;
             npc["current_location"] = string.IsNullOrEmpty(facId) ? null : JsonValue.Create(facId);
             npc["initial_location"] = new JsonObject
             { ["area"] = areaId, ["node"] = null, ["facility"] = string.IsNullOrEmpty(facId) ? null : JsonValue.Create(facId) };
             npc["location"] = new JsonObject { ["area"] = null, ["node"] = null, ["facility"] = null };
+            if (inParty && oldNpc != null)
+                foreach (var key in new[] { "current_area", "current_location", "location" })
+                    npc[key] = oldNpc[key]?.DeepClone();
+            // プロフィール等が空だと、ゲームの読み込みが終わらないことがある。空なら既定の文で補う（PlayerToNpc と同じ）。
+            string lang = GameText.LanguageOf(_root);
+            if (string.IsNullOrWhiteSpace(J.Str(npc, "profile"))) npc["profile"] = GameText.DefaultProfile(lang);
+            if (string.IsNullOrWhiteSpace(J.Str(npc, "personality"))) npc["personality"] = GameText.DefaultPersonality(lang);
+            if (string.IsNullOrWhiteSpace(J.Str(npc, "look_description")))
+                npc["look_description"] = WorldRecordFactory.DefaultLookDescription(J.Str(npc, "category"), J.Arr(npc, "look"));
 
             // relationship / life_log は取込データの値を保持（引き継ぐ）。チェックを外したものは既定値に戻す。
             if (!_chkRelationship.Checked) npc["relationship"] = NpcPortability.DefaultRelationship(GameText.LanguageOf(_root));
             if (!_chkLifeLog.Checked) npc["life_log"] = new JsonArray();
             // 元の世界で仲間だった NPC も、取込先ではパーティにいない。"同行中" の印だけ外す（会話の分岐が食い違うため）。
+            // ただし仲間を上書きしたときは名簿に残るので、印を付け直す。
             PartyMembers.MarkLeft(npc);
+            if (inParty) PartyMembers.MarkJoined(npc, lang);
 
             // 上書き時は旧配置の登録から外す（id を再利用するため）。
             if (overwrite) RemoveFromAreaLists(overwriteId);
 
-            // incomingName は zip の original_name 由来のことがある（衝突が無いと入力欄は非表示のまま）。
-            // フォルダ名として使う前に必ずサニタイズする（ゲームがその名前から作るフォルダと同じ規則）。
-            string charDir = _worldDir != null
-                ? Path.Combine(_worldDir, "characters", SafePath.GameName(incomingName))
-                : null;
-            try { NpcPortability.PlaceImages(npc, charDir, _pkg.Images); }
-            catch (Exception ex) { MessageBox.Show(this, I18n.T("npcimport.errImageExtract") + "\n" + ex.Message); return; }
+            NpcPortability.RewriteImageSrc(npc, _worldDir != null
+                ? Path.Combine(_worldDir, "characters", SafePath.GameName(incomingName)) : null);
 
             // インベントリの item ID を取込先セーブの index.item で採番し直す（元ワールドの ID の
             // ままだと、ゲームが index.item から配り直す ID と衝突して上書き消滅する）。

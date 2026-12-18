@@ -22,7 +22,7 @@ namespace InstantaleSaveEditor
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 32, Padding = new Padding(0, 4, 0, 0) };
             var add = new Button { Text = I18n.T("btn.add"), Width = 70 };
             var del = new Button { Text = I18n.T("btn.delete"), Width = 70 };
-            add.Click += (_, _) => { int i = AddRow(0, 0, 0, ""); if (i >= 0) { _grid.ClearSelection(); _grid.Rows[i].Selected = true; } };
+            add.Click += (_, _) => { int i = AddRow(0, 0, 0, ""); if (i >= 0) { _grid.CurrentCell = _grid.Rows[i].Cells[0]; _grid.ClearSelection(); _grid.Rows[i].Selected = true; } };   // 「削除」は現在の行を消すため、現在の行も移す
             del.Click += (_, _) => DeleteSelected();
             bar.Controls.Add(add); bar.Controls.Add(del);
 
@@ -84,6 +84,7 @@ namespace InstantaleSaveEditor
         // 現在の行内容から life_log 配列を作り直す。日付列が不正なら 0 とみなす。
         public JsonArray ToArray()
         {
+            CommitEdit();
             var arr = new JsonArray();
             foreach (DataGridViewRow r in _grid.Rows)
                 arr.Add(new JsonObject
@@ -114,6 +115,7 @@ namespace InstantaleSaveEditor
                 WordWrap = true,
                 Dock = DockStyle.Fill,
                 AcceptsReturn = true,
+                MaxLength = int.MaxValue,
                 Text = LineEnds.ToBox(value),
             };
             var ok = new Button { Text = I18n.T("btn.ok"), Dock = DockStyle.Right, Width = 90, DialogResult = DialogResult.OK };

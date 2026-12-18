@@ -23,6 +23,16 @@ namespace InstantaleSaveEditor
             ["初対面"] = new[] { "初対面", "Stranger", "陌生人", "Незнакомец" },
             ["ゲーム開始"] = new[] { "ゲーム開始", "Game Start", "遊戲開始", "Начать игру" },
             ["家族"] = new[] { "家族", "Family", "家人", "Семья" },
+            // アイテムの attributes の鍵（ゲームは品の能力値の鍵をワールドの言語で書く）
+            ["攻撃力"] = new[] { "攻撃力", "Attack", "攻擊力", "Атака" },
+            ["防御力"] = new[] { "防御力", "Defense", "防禦力", "Защита" },
+            ["売価"] = new[] { "売価", "Sell Price", "賣出價", "Цена продажи" },
+            ["買価"] = new[] { "買価", "Buy Price", "買入價", "Цена покупки" },
+            ["回復"] = new[] { "回復", "Heal", "回復", "Лечение" },
+            ["疲労負荷"] = new[] { "疲労負荷", "Fatigue", "疲勞負荷", "Утомление" },
+            // 場所の名前（ダンジョンの入口「<名前> - 入口」）と quest_event_log の区切り「〈プレイヤーの入力〉」
+            ["入口"] = new[] { "入口", "Entrance", "入口", "Вход" },
+            ["プレイヤーの入力"] = new[] { "プレイヤーの入力", "Player input", "玩家輸入", "Ввод игрока" },
         };
 
         // エディタが既定で入れる NPC の説明文（ゲームの文言ではない）。空だと読込が終わらないため必ず非空にする。
@@ -42,6 +52,9 @@ namespace InstantaleSaveEditor
                 "舉止沉穩，會依接觸的對象改變態度。",
                 "Держится спокойно и меняет манеру общения в зависимости от собеседника.",
             },
+            // free 施設のプログラムを新しく作るときの「退出」の選択肢、名前を空のまま足したスキルの名前
+            ["leave"] = new[] { "立ち去る", "Leave", "離開", "Уйти" },
+            ["newSkill"] = new[] { "新しいスキル", "New Skill", "新技能", "Новый навык" },
         };
 
         // ルートのワールド言語。無い・空なら ja（ゲームの既定）。
@@ -68,6 +81,48 @@ namespace InstantaleSaveEditor
 
         public static string DefaultProfile(string lang) => Editor("profile", lang);
         public static string DefaultPersonality(string lang) => Editor("personality", lang);
+        public static string DefaultLeave(string lang) => Editor("leave", lang);
+        public static string NewSkillName(string lang) => Editor("newSkill", lang);
+
+        // 品の能力値の鍵（日本語の原文）の、ゲームの各言語の訳と ModLoader が受ける綴り（items.ATTR_SPELLINGS）。
+        private static readonly Dictionary<string, string[]> AttrExtra = new()
+        {
+            ["売価"] = new[] { "sell price", "Sell price" },
+            ["買価"] = new[] { "buy price", "Buy price" },
+            ["回復"] = new[] { "recovery", "Recovery" },
+            ["疲労負荷"] = new[] { "fatigue", "fatigue burden" },
+        };
+
+        // 原文の鍵 ja の綴りの組（原文 → 各言語の訳 → ModLoader が受ける綴り）。表に無い鍵は原文だけ。
+        public static IEnumerable<string> AttrNames(string ja)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal) { ja };
+            yield return ja;
+            var more = (Table.TryGetValue(ja, out var t) ? t : Array.Empty<string>())
+                .Concat(AttrExtra.TryGetValue(ja, out var x) ? x : Array.Empty<string>());
+            foreach (var s in more) if (seen.Add(s)) yield return s;
+        }
+
+        // 品の attributes に在る、原文の鍵 ja の綴り。無ければ null（ModLoader の items.attr_key と同じ探し方。
+        // 完全一致を先に見て、無ければ大文字小文字と前後の空白を均して比べる）。
+        public static string AttrKey(JsonObject attrs, string ja)
+        {
+            if (attrs == null) return null;
+            var names = AttrNames(ja).ToList();
+            foreach (var n in names) if (attrs.ContainsKey(n)) return n;
+            var folded = names.Select(n => n.Trim().ToLowerInvariant()).ToHashSet();
+            return attrs.Select(kv => kv.Key).FirstOrDefault(k => folded.Contains(k.Trim().ToLowerInvariant()));
+        }
+
+        // 品の attributes に在る鍵が、どの原文の鍵の綴りか（表に無ければ null）。
+        public static string AttrSource(string key)
+        {
+            if (key == null) return null;
+            string f = key.Trim().ToLowerInvariant();
+            foreach (var ja in Table.Keys.Concat(AttrExtra.Keys).Distinct())
+                if (AttrNames(ja).Any(n => n.Trim().ToLowerInvariant() == f)) return ja;
+            return null;
+        }
 
         private static string Editor(string key, string lang)
         {

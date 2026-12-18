@@ -90,6 +90,7 @@ namespace InstantaleSaveEditor
         // total_days / last_stay_end / lawfulness / achievements のみ上書きする。
         public JsonObject ToObject()
         {
+            CommitEdit();
             var obj = new JsonObject();
             foreach (DataGridViewRow r in _grid.Rows)
             {
@@ -159,6 +160,7 @@ namespace InstantaleSaveEditor
                 if (d.ShowDialog(this) == DialogResult.OK && d.Value.Trim().Length > 0)
                 {
                     int i = _grid.Rows.Add(d.Value.Trim());
+                    _grid.CurrentCell = _grid.Rows[i].Cells[0];   // 「編集」「削除」は現在の行が相手なので、現在の行も移す
                     _grid.ClearSelection(); _grid.Rows[i].Selected = true;
                 }
             };

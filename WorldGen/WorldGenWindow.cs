@@ -38,6 +38,9 @@ namespace InstantaleSaveEditor
 
             _seed.Value = new Random().Next(int.MaxValue);   // 起動時にランダムなシード
             _dice.Click += (_, _) => _seed.Value = new Random().Next(int.MaxValue);
+            // 自動で決まった名前は欄の薄い文字で見せるだけ。シードか集落数を変えたら別の名前になるので消す。
+            _seed.ValueChanged += (_, _) => _name.PlaceholderText = "";
+            _settlements.ValueChanged += (_, _) => _name.PlaceholderText = "";
             _generate.Click += (_, _) => Generate();
 
             // 2列グリッド（ラベル / 入力欄）＋最下段に生成ボタン。
@@ -138,9 +141,9 @@ namespace InstantaleSaveEditor
             }
 
             _load(root);
-            // 名前未指定でランダムに決まった場合は、決まった名前を欄へ反映する。
-            if (string.IsNullOrWhiteSpace(_name.Text))
-                _name.Text = J.Str(J.Obj(root, "world_data"), "name");
+            // 名前未指定でランダムに決まった場合は、決まった名前を欄の薄い文字で見せる（欄には書かない。
+            // 書くと🎲で別のシードにしても前の名前が使われ続けるため）。
+            _name.PlaceholderText = string.IsNullOrWhiteSpace(_name.Text) ? J.Str(J.Obj(root, "world_data"), "name") : "";
         }
     }
 }

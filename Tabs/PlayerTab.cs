@@ -65,7 +65,8 @@ namespace InstantaleSaveEditor
         }
 
         // 言語切替時に同じデータで再バインドして文言を更新する。
-        private void OnLanguageChanged() { if (_root != null) Bind(_root, _filePath); }
+        // 作り直すと画面の入力は消えるため、先に確定する。型エラーがあれば作り直さない（入力を失わせない）。
+        private void OnLanguageChanged() { if (_root != null && Apply()) Bind(_root, _filePath); }
 
         protected override void Dispose(bool disposing)
         {
@@ -178,7 +179,8 @@ namespace InstantaleSaveEditor
             {
                 if (_combos.TryGetValue(key, out var cb))
                 {
-                    _pd[key] = AreaComboHelper.ExtractId(cb.Text);
+                    // Ctrl+S は Leave を起こさないので、名前で打った値もここで ID へ解決する。
+                    _pd[key] = AreaComboHelper.ExtractId(AreaComboHelper.Commit(cb));
                     continue;
                 }
                 if (!_basic.TryGetValue(key, out var tb)) continue;
@@ -209,6 +211,7 @@ namespace InstantaleSaveEditor
 
             // 身体部位: 表の各行を対応する部位オブジェクトへ反映（列1=損傷,2=段階,3=状態,4=説明）。
             var bp = J.Obj(_pd, "body_parts");
+            if (_bodyGrid is { IsDisposed: false, IsCurrentCellInEditMode: true }) _bodyGrid.EndEdit();   // 入力途中のセル（Ctrl+S）
             if (bp != null)
                 foreach (DataGridViewRow r in _bodyGrid.Rows)
                 {

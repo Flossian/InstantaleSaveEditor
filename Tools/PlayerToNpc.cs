@@ -69,7 +69,7 @@ namespace InstantaleSaveEditor
 
             // 既定値を先に用意してから UI を組む。
             _relationship = NpcPortability.DefaultRelationship(GameText.LanguageOf(root));   // 既存実装の妥当な既定（player・好感度0）
-            _config = DefaultConfig();                              // 既存 NPC の config を参照した既定
+            _config = DefaultConfig();                              // 生成済み・プレイヤーのレベル相当の難易度
 
             var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(10) };
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top };
@@ -208,6 +208,11 @@ namespace InstantaleSaveEditor
                 ["knowledge"] = new JsonArray(),
                 ["display_position_in_battle"] = null,
             };
+            // 装備欄 MOD の装備中だった品は grid_pos が装備欄の座標のまま。新しい NPC には控えの装備が無く
+            // 普通の所持品として並ぶので、ほかの品と重ならない空きへ置き直す（鍵は採番し直す前のプレイヤーの鍵）。
+            var equipped = ModLoaderLink.EquippedOf(_root, ModLoaderLink.PlayerOwner(_root));
+            ItemPortability.UnstackEquipped(J.Obj(npc, "inventory"), equipped.Keys,
+                Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4), Math.Max(1, Settings.Current?.InventoryGridRows ?? 6));
             return npc;
         }
 
@@ -322,23 +327,26 @@ namespace InstantaleSaveEditor
             };
         }
 
-        // 既存 NPC の config を参照して妥当な既定を作る。無ければ最小構成。
+        // ゲームが難易度を受ける範囲（scripts.functions.clamp_npc_difficulty_value は [0, 76]。
+        // 範囲外を雇用の値段 get_npc_employ_price に渡すと KeyError になる）。
+        private const int MaxDifficulty = 76;
+
+        // config の既定。ほかの NPC の config は写さない（写すと、その人の level_of_detail=1（未生成）や
+        // difficulty_level、雇用の記録 employed_price / companion_quest_growth まで付く）。
+        // 項目と並びは生成済みの NPC と同じ（実データの NPC はこの4項目＋雇用の記録だけを持つ）。
+        //   level_of_detail: 2（生成済み）。プレイヤーの HP・スキル・持ち物を移すので、ゲームに作り直させない
+        //                    （1 だと会話の直前にゲームが詳細を作り直す）。
+        //   difficulty_level: プレイヤーの experience_level（実データの NPC は difficulty_level ≒ experience_level。
+        //                    中央値の比はおよそ 1.03）を 1〜76 に収めた値。雇用の値段などに使われる。
         private JsonObject DefaultConfig()
         {
-            foreach (var kv in _npcs)
-                if (kv.Value is JsonObject o && J.Obj(o, "config") is JsonObject c)
-                {
-                    var clone = (JsonObject)c.DeepClone();
-                    clone["is_player"] = false;   // プレイヤー由来でも NPC として扱う
-                    clone["is_dead"] = false;
-                    return clone;
-                }
+            long lv = J.Int(_pd, "experience_level", 1);
             return new JsonObject
             {
                 ["level_of_detail"] = 2,
                 ["is_player"] = false,
                 ["is_dead"] = false,
-                ["difficulty_level"] = 3,
+                ["difficulty_level"] = Math.Clamp(lv, 1, MaxDifficulty),
             };
         }
 

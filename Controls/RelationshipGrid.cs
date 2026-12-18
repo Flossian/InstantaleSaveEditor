@@ -41,10 +41,10 @@ namespace InstantaleSaveEditor
         private void BuildColumns()
         {
             _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = I18n.T("rel.col.target"), FillWeight = 22 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = I18n.T("rel.col.affinity"), FillWeight = 12 });
+            _grid.Columns.Add(IntCol(I18n.T("rel.col.affinity"), 12));
             _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = I18n.T("rel.col.affText"), FillWeight = 28 });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = I18n.T("rel.col.relationship"), FillWeight = 26 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = I18n.T("rel.col.convCount"), FillWeight = 12 });
+            _grid.Columns.Add(IntCol(I18n.T("rel.col.convCount"), 12));
         }
 
         // relationship 辞書を読み込んで行を作る。player を常に先頭、以降はキー順。
@@ -68,10 +68,28 @@ namespace InstantaleSaveEditor
         }
 
         // 現在の行内容から relationship 辞書を作り直す。player を常に先頭に出力する。
+        // 対象が重複して捨てた行があれば知らせる。
         public JsonObject ToObject()
         {
+            var result = Build(out var dropped);
+            if (dropped.Count > 0)
+                MessageBox.Show(I18n.T("msg.relationshipDuplicate", string.Join(", ", dropped.Distinct())),
+                    I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return result;
+        }
+
+        // 変更の有無を見分けるための今の内容。重複で捨てる行の増減も変更に数える（知らせるため）。
+        public string Snapshot()
+        {
+            string json = Build(out var dropped).ToJsonString();
+            return dropped.Count == 0 ? json : json + "\n" + string.Join("\n", dropped);
+        }
+
+        private JsonObject Build(out List<string> dropped)
+        {
+            CommitEdit();
             var result = new JsonObject();
-            var dropped = new List<string>();
+            dropped = new List<string>();
             // player を先に書き、続けて残りを行順に書く。
             foreach (DataGridViewRow r in OrderedRows())
             {
@@ -90,9 +108,6 @@ namespace InstantaleSaveEditor
                     ["conversation_count"] = ParseLong(r, ColConv),
                 };
             }
-            if (dropped.Count > 0)
-                MessageBox.Show(I18n.T("msg.relationshipDuplicate", string.Join(", ", dropped.Distinct())),
-                    I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return result;
         }
 

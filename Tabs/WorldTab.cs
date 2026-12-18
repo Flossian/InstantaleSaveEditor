@@ -146,7 +146,18 @@ namespace InstantaleSaveEditor
         }
 
         // 言語切替時にボタン文言を更新し、ツリー見出しの翻訳を反映するため作り直す。
-        private void OnLanguageChanged() { Localize(); if (_root != null) Populate(); }
+        // 表示中の入力を先に確定し（型エラーがあれば作り直さない）、選んでいた項目を選び直す。
+        private void OnLanguageChanged()
+        {
+            Localize();
+            // 画像の欄は1度だけ作って使い回すため、作るときの文言のままになる。入れ直す。
+            _npcPanel.Localize();
+            _bgPanel.Localize();
+            if (_root == null || !_form.Apply()) return;
+            var selected = _tree.SelectedNode?.Tag as string[];
+            Populate();
+            if (selected != null) SelectByTag(selected);
+        }
 
         protected override void Dispose(bool disposing)
         {
@@ -162,6 +173,16 @@ namespace InstantaleSaveEditor
             _worldDir = ResolveWorldDir(filePath);
             SkillOptions.Collect(root);   // スキル/効果の候補をセーブ全体（player＋NPC）から抽出し直す
             Populate();
+        }
+
+        // 保存先が変わった（名前を付けて保存）ときに、画像フォルダを新しい場所へ向け直す。選んでいた項目は選び直す。
+        // 先に ApplyCurrent で入力を確定しておくこと。
+        public void Relocate(string filePath)
+        {
+            if (_root == null) return;
+            var selected = _tree.SelectedNode?.Tag as string[];
+            Bind(_root, filePath);
+            if (selected != null) SelectByTag(selected);
         }
 
         // 開いたファイルパスから worlds/{スロット}/ ディレクトリを導く。
@@ -189,6 +210,17 @@ namespace InstantaleSaveEditor
         // 保存前に、現在表示中のレコードの未確定入力を反映する（型エラーなら false）。
         public bool ApplyCurrent() => _form.Apply();
 
+        // 表示中の NPC を出し直す。ほかのタブが NPC を書き換えた後に呼ぶ（先に ApplyCurrent で入力を確定しておく）。
+        public void ReloadNpc() => ReloadIf(t => t[0] == "item" && t[1] == "npcs");
+
+        // 表示中の index を出し直す。採番でほかのタブが進めた値を見せるため、このタブへ切り替えたときに呼ぶ。
+        public void ReloadIndex() => ReloadIf(t => t[0] == "obj" && t[1] == "index");
+
+        private void ReloadIf(Func<string[], bool> match)
+        {
+            if (_root != null && _tree.SelectedNode is { Tag: string[] tag } node && match(tag) && _form.Apply()) OnSelect(node);
+        }
+
         // メモリ上のデータから左ツリーを作り直す（ファイル保存/再読込なしで名前変更などを反映）。
         // 表示中の未確定入力を先にモデルへ反映してから再構築する。
         private void RefreshTree()
@@ -213,6 +245,9 @@ namespace InstantaleSaveEditor
         {
             _tree.Nodes.Clear();
             _form.Clear();
+            // 選択の記憶も消す。残すと、削除した項目を指したまま複製・JSON編集が押せる（空のレコードが入る）。
+            _curContainer = null; _curKey = null;
+            SetBtns(false); _btnJson.Enabled = false; _btnExport.Visible = false;
             if (_root == null) return;
 
             if (_root["world_data"] is JsonObject)
@@ -420,7 +455,7 @@ namespace InstantaleSaveEditor
             // inventory / skills のグリッド表示は NPC のときだけ有効化する（下の各分岐で上書き）。
             _form.InventoryGridEnabled = tag[0] == "item" && tag[1] == "npcs";
             _form.SkillsGridEnabled = tag[0] == "item" && tag[1] == "npcs";
-            // enemies / boss / events の構造化編集はクエスト系のときだけ有効化する
+            // enemies / boss / events の構造化編集・舞台（area）の欄・文章欄の「テンプレ」はクエスト系のときだけ有効化する
             //（該当フィールドが無いレコードでは何も変わらないため story_quests にも許可する）。
             _form.QuestComponentsEnabled = tag[0] == "item" && (tag[1] == "quests" || tag[1] == "story_quests");
             // steps / prices / payouts の構造化編集は free 施設プログラム選択時のみ有効化する。
@@ -444,11 +479,12 @@ namespace InstantaleSaveEditor
                     {
                         // NPC: look_description 直後に画像パネルを差し込む。
                         // エリア/ノードのフィールドをプルダウンで表示する。
+                        // 画像フォルダがまだ無くても場所は渡す（取込みのときにパネルが作る）。
                         string npcName = J.Str(itemObj, "name");
                         string charDir = _worldDir != null && npcName.Length > 0
                             ? SafePath.GameDir(Path.Combine(_worldDir, "characters"), npcName)
                             : null;
-                        _npcPanel.LoadImages(Directory.Exists(charDir) ? charDir : null);
+                        _npcPanel.LoadImages(charDir);
                         RegisterNpcCombos(itemObj);
                         // relationship の対象キー（player 以外は NPC ID 想定）を NPC 名へ解決する。
                         _form.RelationshipTargetNamer = ResolveNpcName;
@@ -456,6 +492,7 @@ namespace InstantaleSaveEditor
                         string injectAfter = itemObj.ContainsKey("look") ? "look" : "look_description";
                         _form.Bind(itemObj, _npcPanel, injectAfter, ("look", "look_description"));
                         LinkAreaLocation();
+                        WatchOwnerDeath(itemObj, tag[2]);
                         _btnExport.Visible = true;
 
                         _btnExport.Enabled = true;
@@ -465,6 +502,13 @@ namespace InstantaleSaveEditor
                         _form.ClearComboFields();
                         // area の connections（隣接エリアID配列）は一覧＋追加/削除の専用欄にする。
                         if (tag[1] == "areas") SetAreaConnectionHooks(tag[2]);
+                        // クエストの発注拠点は集落の一覧から選ぶ（クエスト作成と同じ候補。保存するのは ID）。
+                        if (tag[1] == "quests" || tag[1] == "story_quests")
+                        {
+                            var areas = J.Obj(_root, "areas");
+                            _form.RegisterComboField("neighboring_settlement_id",
+                                val => AreaComboHelper.MakeSettlementCombo(areas, val), idPrefixed: true);
+                        }
                         _form.Bind(itemObj);
                         // プログラムのキーは施設 ID に紐づく（"free_{施設ID}"）ため機械的な複製はさせない。
                         if (tag[1] == FreeFacilityProgram.RootKey) _btnDup.Enabled = false;
@@ -659,6 +703,54 @@ namespace InstantaleSaveEditor
                 npc["job"] = type;
         }
 
+        // CheckOwner の逆向き。施設の主の NPC を死亡（config.is_dead）にするときに、その施設に話せる相手が
+        // いなくなることを知らせて確かめ、「いいえ」なら死亡の印を元へ戻す。
+        // 死亡の欄は ObjectForm が config へ直に書くチェックなので、どの欄かを名前で探さず、
+        // フォームのチェックが変わるたびに is_dead が偽→真に変わったかを見る（ObjectForm の書き戻しの後に走る）。
+        private void WatchOwnerDeath(JsonObject npc, string npcId)
+        {
+            bool dead = J.NpcIsDead(npc);
+            foreach (var c in Descendants(_form).OfType<CheckBox>())
+            {
+                var cb = c;
+                cb.CheckedChanged += (_, _) =>
+                {
+                    bool now = J.NpcIsDead(npc);
+                    if (now == dead) return;
+                    dead = now;
+                    if (!now) return;
+                    var owned = OwnedFacilityLabels(npcId);
+                    if (owned.Count == 0) return;
+                    string list = string.Join("\n", owned.Take(15)) + (owned.Count > 15 ? "\n…" : "");
+                    if (MessageBox.Show(FindForm(), I18n.T("msg.owner.becomingDead", J.Str(npc, "name", npcId), owned.Count, list),
+                            I18n.T("title.confirm"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                        cb.Checked = false;   // ObjectForm の書き戻しで config.is_dead も false に戻る
+                };
+            }
+        }
+
+        // npcId を主（owner）にしている施設の表示名（"エリア名 / 施設ID: 施設名"）。
+        private List<string> OwnedFacilityLabels(string npcId)
+        {
+            var r = new List<string>();
+            if (string.IsNullOrEmpty(npcId) || _root?["areas"] is not JsonObject areas) return r;
+            foreach (var akv in areas)
+                foreach (var (fid, fo) in EnumAreaFacilities(akv.Key))
+                    if (J.Str(fo, "owner") == npcId)
+                        r.Add($"{J.Str(akv.Value as JsonObject, "name", akv.Key)} / {fid}: {J.Str(fo, "name", fid)}");
+            return r;
+        }
+
+        // コントロールの子孫をすべて列挙する。
+        private static IEnumerable<Control> Descendants(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                yield return c;
+                foreach (var d in Descendants(c)) yield return d;
+            }
+        }
+
         // current_area の選択変更に追従して current_location のノード一覧を作り直す。
         // 変更後のエリアに無いノードを指していた場合は選択をクリアする。
         private void LinkAreaLocation()
@@ -688,15 +780,20 @@ namespace InstantaleSaveEditor
         // 構成: [新規作成/インポート] [エクスポート/JSON編集] [複製/削除] の3グループ。
         private bool ConfigureTreeMenu()
         {
+            // 判定は変数で持つ。メニューを開く前の項目の Visible は、true を入れても false を返す
+            //（親が表示されていないため）。読み直して判定すると、見出しなどでメニューが開かなくなる。
             var tag = _tree.SelectedNode?.Tag as string[];
             string kind = NewKindOf(tag);
-            _miNew.Visible = kind != null;
+            bool showNew = kind != null;
+            _miNew.Visible = showNew;
             if (kind != null) _miNew.Text = I18n.T("menu.tree.new." + kind);
             // 施設の新規作成は、施設ノード（そこへ接続）と area 項目（入口へ接続）で出す。
             bool facScope = tag != null && (tag[0] == "facility" || (tag[0] == "item" && tag[1] == "areas"));
             _miNewFacility.Visible = facScope;
-            _miImportNpc.Visible = kind == "npcs";
-            _miImportFac.Visible = facScope || (tag != null && tag[0] == "sec" && tag[1] == "areas");
+            bool importNpc = kind == "npcs";
+            _miImportNpc.Visible = importNpc;
+            bool importFac = facScope || (tag != null && tag[0] == "sec" && tag[1] == "areas");
+            _miImportFac.Visible = importFac;
             // free 施設は「プログラムを作成」（未設定時）/「プログラムを編集」（設定済み）を出す。
             var freeFac = tag != null && tag[0] == "facility" ? _curContainer?[_curKey] as JsonObject : null;
             if (freeFac != null && !FreeFacilityProgram.IsFree(freeFac)) freeFac = null;
@@ -709,17 +806,18 @@ namespace InstantaleSaveEditor
             bool validRec = _curContainer?[_curKey] is JsonObject;
             bool npcItem = tag != null && tag[0] == "item" && tag[1] == "npcs" && validRec;
             _miCtxExportZip.Visible = _miCtxExportPreset.Visible = npcItem;
-            _miCtxExportFac.Visible = tag != null && tag[0] == "facility" && validRec;
-            _miCtxJson.Visible = _btnJson.Enabled;   // world_data / index の右クリックでも JSON 編集だけは出す
+            bool exportFac = tag != null && tag[0] == "facility" && validRec;
+            _miCtxExportFac.Visible = exportFac;
+            bool json = _btnJson.Enabled;
+            _miCtxJson.Visible = json;   // world_data / index の右クリックでも JSON 編集だけは出す
 
             bool rec = tag != null && (tag[0] == "item" || tag[0] == "facility");
             _miCtxDup.Visible = _miCtxDel.Visible = rec;
             _miCtxDup.Enabled = _btnDup.Enabled;   // 選択は Opening 内で済んでいるためボタンの状態をそのまま使う
             _miCtxDel.Enabled = _btnDel.Enabled;
 
-            bool g1 = _miNew.Visible || _miNewFacility.Visible || _miImportNpc.Visible || _miImportFac.Visible
-                   || _miFreeProgram.Visible;
-            bool g2 = _miCtxExportZip.Visible || _miCtxExportPreset.Visible || _miCtxExportFac.Visible || _miCtxJson.Visible;
+            bool g1 = showNew || facScope || importNpc || importFac || freeFac != null;
+            bool g2 = npcItem || exportFac || json;
             _ctxSep.Visible = g1 && (g2 || rec);
             _ctxSep2.Visible = g2 && rec;
             return g1 || g2 || rec;
@@ -916,7 +1014,7 @@ namespace InstantaleSaveEditor
             {
                 progs = FreeFacilityProgram.Ensure(_root);
                 pid = FreeFacilityProgram.NewId(progs, _curKey);
-                progs[pid] = FreeFacilityProgram.NewProgram(J.Str(fac, "name"));
+                progs[pid] = FreeFacilityProgram.NewProgram(J.Str(fac, "name"), GameText.LanguageOf(_root));
                 FreeFacilityProgram.SetProgramId(fac, pid);
             }
             Populate();
@@ -971,10 +1069,14 @@ namespace InstantaleSaveEditor
         {
             if (_curContainer == null || _curKey == null) return;
             string name = Label(_curContainer[_curKey]);
-            if (MessageBox.Show(I18n.T("msg.duplicateConfirm", name, _curKind, _curKey), I18n.T("title.duplicateConfirm"),
+            var tag = _tree.SelectedNode?.Tag as string[];
+            string msg = I18n.T("msg.duplicateConfirm", name, _curKind, _curKey);
+            // エリアの複製はほかのエリアとの接続を引き継がない（DuplicateArea）。ゲームでは接続の無いエリアへ行けないため、
+            // 確認の時点で知らせる（接続先は複製した後に connections の欄で足せる）。
+            if (tag != null && tag[0] == "item" && tag[1] == "areas") msg += "\n\n" + I18n.T("msg.duplicate.areaUnlinked");
+            if (MessageBox.Show(msg, I18n.T("title.duplicateConfirm"),
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             if (!_form.Apply()) return;   // 表示中の編集を反映してから複製
-            var tag = _tree.SelectedNode?.Tag as string[];
             var index = _root?["index"] as JsonObject;
             var areas = J.Obj(_root, "areas");
 
@@ -1055,7 +1157,8 @@ namespace InstantaleSaveEditor
 
         // エリアの複製。node/facility の ID はワールド全体で一意なので全て採番し直し、内部参照
         // （entrance_node / entrance_facility / 施設間 connections）を新 ID へ張り替える。
-        // エリア間接続・掲示クエスト・NPC 一覧・施設の owner は複製元と共有できないため空にする。
+        // エリア間接続・掲示クエスト・NPC 一覧・施設の owner は複製元と共有できないため空にする
+        //（どこともつながらないエリアになることは、Duplicate の確認文で知らせる）。
         private void DuplicateArea(JsonObject index, JsonObject areas)
         {
             if (areas == null || index == null) { MessageBox.Show(I18n.T("msg.noAreasIndex")); return; }
@@ -1066,17 +1169,24 @@ namespace InstantaleSaveEditor
             area["id"] = aid;
 
             var facMap = new Dictionary<string, string>();
+            var nodeMap = new Dictionary<string, string>();
             var newNodes = new JsonObject();
             string entranceNode = null;
-            foreach (var nkv in (J.Obj(area, "nodes") ?? new JsonObject()).ToList())
+            // 子を新しい入れ物へ移す前に元の入れ物を空にする（JsonNode は親を1つしか持てない）。
+            var oldNodes = (J.Obj(area, "nodes") ?? new JsonObject()).ToList();
+            J.Obj(area, "nodes")?.Clear();
+            foreach (var nkv in oldNodes)
             {
                 if (nkv.Value is not JsonObject nd) continue;
                 string nid = QuestCreator.NextId(index, "node", nodeIds.Contains);
                 nodeIds.Add(nid);
+                nodeMap[nkv.Key] = nid;
                 nd["id"] = nid;
                 entranceNode ??= nid;
                 var newFacs = new JsonObject();
-                foreach (var fkv in (J.Obj(nd, "facilities") ?? new JsonObject()).ToList())
+                var oldFacs = (J.Obj(nd, "facilities") ?? new JsonObject()).ToList();
+                J.Obj(nd, "facilities")?.Clear();
+                foreach (var fkv in oldFacs)
                 {
                     if (fkv.Value is not JsonObject fo) continue;
                     string fid = QuestCreator.NextId(index, "facility", facIds.Contains);
@@ -1109,7 +1219,8 @@ namespace InstantaleSaveEditor
                 }
             }
 
-            area["entrance_node"] = entranceNode;
+            // 入口は元と同じノードの写し（元の入口が分からないときだけ先頭のノード）。
+            area["entrance_node"] = nodeMap.TryGetValue(J.Str(area, "entrance_node"), out var en) ? en : entranceNode;
             area["connections"] = new JsonArray();
             area["quests"] = new JsonArray();
             if (area.ContainsKey("resident_npcs")) area["resident_npcs"] = new JsonArray();
@@ -1147,17 +1258,30 @@ namespace InstantaleSaveEditor
             if (string.IsNullOrEmpty(source) && _worldDir != null) source = Path.GetFileName(_worldDir);
 
             string dest;
+            int images;
             try
             {
                 dest = NpcPortability.FreeExportPath(name, NpcPortability.ExportWorldName(source));
-                NpcPortability.Export(npc, _worldDir, source, _curKey, dest);
+                // 装備欄 MOD の装備中の品は grid_pos が装備欄の座標で書かれている。取り込む先には
+                // MOD の控えが無く所持品として並ぶので、書き出す写しでは空きへ置き直す（元のレコードは変えない）。
+                var outNpc = npc;
+                var equipped = ModLoaderLink.EquippedOf(_root, ModLoaderLink.NpcOwner(_curKey));
+                if (equipped.Count > 0)
+                {
+                    outNpc = (JsonObject)npc.DeepClone();
+                    ItemPortability.UnstackEquipped(J.Obj(outNpc, "inventory"), equipped.Keys,
+                        Math.Max(1, Settings.Current?.InventoryGridColumns ?? 4), Math.Max(1, Settings.Current?.InventoryGridRows ?? 6));
+                }
+                images = NpcPortability.Export(outNpc, _worldDir, source, _curKey, dest);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(I18n.T("msg.exportFailed") + "\n" + ex.Message, I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            MessageBox.Show(I18n.T("msg.npcExported", name, dest), I18n.T("title.export"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            // 画像が1つも見つからなかったら、そのことも知らせる（取り込み先で立ち絵が出ない）。
+            MessageBox.Show(I18n.T("msg.npcExported", name, dest) + (images == 0 ? "\n\n" + I18n.T("msg.npcExportedNoImages") : ""),
+                I18n.T("title.export"), MessageBoxButtons.OK, images == 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 
         // 選択中の facility を JSON＋背景画像の zip として facility\ ライブラリへエクスポートする。
@@ -1204,21 +1328,43 @@ namespace InstantaleSaveEditor
             if (_curContainer == null || _curKey == null) return;
             var node = _tree.SelectedNode;
             var tag = node?.Tag as string[];
+            bool isArea = tag != null && tag[0] == "item" && tag[1] == "areas";
+            bool isNpc = tag != null && tag[0] == "item" && tag[1] == "npcs";
+            bool isProgram = tag != null && tag[0] == "item" && tag[1] == FreeFacilityProgram.RootKey;
+
+            // 主人公が今いるエリア・施設と、会話の途中の相手は消さない（ゲームが居場所・相手を番号で引けずに落ちる）。
+            var pd = J.Obj(_root, "player_data");
+            string playerArea = Ref(pd, "current_area"), playerFac = Ref(pd, "location");
+            if (isArea && playerArea == _curKey
+                || tag != null && tag[0] == "facility" && playerArea == tag[1]
+                   && (playerFac == _curKey || DescendantFacilityIds(node).Contains(playerFac)))
+            { MessageBox.Show(I18n.T("msg.delete.playerHere"), I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (isNpc && Ref(J.Obj(_root, "game_variables"), "in_conversation") == _curKey)
+            { MessageBox.Show(I18n.T("msg.delete.inConversation"), I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
             string msg = I18n.T("msg.deleteConfirm", _curKind, _curKey);
+            // エリアを拠点・行き先にしているクエストも一緒に消す（どこにも掲示されず、消えたエリアを指したまま残るため）。
+            var areaQuests = isArea ? QuestsOfArea(J.Obj(_root, "quests"), _curKey) : new List<string>();
+            int storyQuests = isArea ? QuestsOfArea(J.Obj(_root, "story_quests"), _curKey).Count : 0;
+            if (areaQuests.Count > 0) msg += "\n" + I18n.T("msg.delete.areaQuests", areaQuests.Count);
+            if (storyQuests > 0) msg += "\n" + I18n.T("msg.delete.areaStoryQuests", storyQuests);
+            // プログラムを使っている施設は、program_id を外す（消えたプログラムを指したまま残さない）。
+            var users = isProgram ? EnumAllFacilities().Where(f => FreeFacilityProgram.ProgramIdOf(f.fo) == _curKey).ToList() : new();
+            if (users.Count > 0)
+                msg += "\n" + I18n.T("msg.delete.programUsers", string.Join("\n", users.Take(15).Select(f => $"{f.id}: {J.Str(f.fo, "name")}")));
             if (node != null && node.Nodes.Count > 0 && tag != null
                 && (tag[0] == "facility" || (tag[0] == "item" && tag[1] == "areas")))
             {
                 msg += "\n" + I18n.T("msg.deleteCascadeNote");
                 // 施設の接続ツリーは entrance_facility を根とする全域木なので、入口や
                 // ハブを消すとエリアの施設がまとめて消える。件数と名前を出して気付けるようにする。
-                if (tag[0] == "facility")
-                {
-                    var doomed = new List<string>();
-                    CollectDescendantLabels(node, doomed);
-                    if (doomed.Count > 0)
-                        msg += "\n" + I18n.T("msg.deleteCascadeCount", (doomed.Count + 1).ToString(),
-                            string.Join("\n", doomed.Take(15)) + (doomed.Count > 15 ? "\n…" : ""));
-                }
+                // エリアはツリーの配下にエリアの全施設が並ぶ（AddFacilityTree）ので、それが消える施設のすべて。
+                // 件数は、施設なら選んだ施設自身も数える（一覧は配下だけ）。
+                var doomed = new List<string>();
+                CollectDescendantLabels(node, doomed);
+                if (doomed.Count > 0)
+                    msg += "\n" + I18n.T("msg.deleteCascadeCount", (tag[0] == "facility" ? doomed.Count + 1 : doomed.Count).ToString(),
+                        string.Join("\n", doomed.Take(15)) + (doomed.Count > 15 ? "\n…" : ""));
             }
             if (MessageBox.Show(msg, I18n.T("title.confirm"), MessageBoxButtons.YesNo) != DialogResult.Yes) return;
 
@@ -1237,7 +1383,6 @@ namespace InstantaleSaveEditor
             }
             else
             {
-                bool isArea = tag != null && tag[0] == "item" && tag[1] == "areas";
                 // area 削除では配下の施設もまとめて消えるため、その全施設のプログラムを対象にする。
                 if (isArea)
                     foreach (var (_, fo) in EnumAreaFacilities(_curKey))
@@ -1248,8 +1393,13 @@ namespace InstantaleSaveEditor
                     foreach (var kv in areas)
                         if (kv.Value is JsonObject o) RemoveConnection(o, _curKey);
                     DetachAreaRefs(_curKey);
+                    if (J.Obj(_root, "quests") is JsonObject quests)
+                        foreach (var q in areaQuests) { quests.Remove(q); DetachQuestRefs(q); }
                 }
-                else if (tag != null && tag[0] == "item" && tag[1] == "npcs") DetachNpcRefs(_curKey);
+                else if (isNpc) DetachNpcRefs(_curKey);
+                else if (isProgram)
+                    foreach (var (_, fo) in users)
+                        if (J.Obj(fo, "config") is JsonObject cfg) { cfg.Remove("program_id"); cfg.Remove("free_flags"); }
                 // 通常クエストのみ。story_quests は areas[].quests から参照されず、ID 空間が
                 // quests と重複するため、ここで消すと同番の通常クエストの掲示が失われる。
                 else if (tag != null && tag[0] == "item" && tag[1] == "quests") DetachQuestRefs(_curKey);
@@ -1297,6 +1447,29 @@ namespace InstantaleSaveEditor
                 RemoveFromArray(J.Arr(gv, "party"), npcId);
                 RemoveFromArray(J.Arr(gv, "original_party"), npcId);
             }
+            // ほかの人と主人公の relationship に残る、この人の欄
+            if (_root?["npcs"] is JsonObject npcs)
+                foreach (var kv in npcs)
+                    J.Obj(kv.Value as JsonObject, "relationship")?.Remove(npcId);
+            J.Obj(J.Obj(_root, "player_data"), "relationship")?.Remove(npcId);
+        }
+
+        // 参照の値（文字列でも数値でも文字列で比べる）。無い・null なら null。
+        private static string Ref(JsonObject o, string key) => o?[key] is JsonValue v ? v.ToString() : null;
+
+        // エリアを拠点（neighboring_settlement_id）か行き先（quest_area_id）にしているクエストの id。
+        private static List<string> QuestsOfArea(JsonObject quests, string areaId)
+            => quests?.Where(kv => kv.Value is JsonObject q
+                    && (Ref(q, "neighboring_settlement_id") == areaId || Ref(q, "quest_area_id") == areaId))
+                .Select(kv => kv.Key).ToList() ?? new List<string>();
+
+        // ツリー上で node の配下に表示されている施設の id（削除の前に、主人公の居場所が含まれるかを見る）。
+        private static HashSet<string> DescendantFacilityIds(TreeNode node)
+        {
+            var r = new HashSet<string>();
+            void Walk(TreeNode n) { foreach (TreeNode c in n.Nodes) { if (c.Tag is string[] t && t[0] == "facility") r.Add(t[3]); Walk(c); } }
+            if (node != null) Walk(node);
+            return r;
         }
 
         // 削除したクエストへの参照を外す（エリアの掲示クエスト一覧）。

@@ -381,8 +381,8 @@ namespace InstantaleSaveEditor
         }
     }
 
-    // JSON編集ダイアログで編集中の値を保持する箱。Changed=編集されたか、Preview=一覧の表示ラベル。
-    internal sealed class JsonHolder { public JsonNode Node; public bool Changed; public Label Preview; }
+    // JSON編集ダイアログで編集中の値を保持する箱。Preview=一覧の表示ラベル。
+    internal sealed class JsonHolder { public JsonNode Node; public Label Preview; }
 
     // ---------------- 任意の JSON 値を編集するダイアログ ----------------
     // 配列/オブジェクト/null など、フォームで扱いにくい値を生の JSON テキストで編集する。
@@ -404,6 +404,7 @@ namespace InstantaleSaveEditor
                 Font = new Font("Consolas", 10f),
                 AcceptsReturn = true,
                 AcceptsTab = true,
+                MaxLength = int.MaxValue,   // 既定の 32767 文字だと、それより長い JSON に1文字も打ち込めない
                 Text = value is null ? "null" : value.ToJsonString(Codec.Pretty),
             };
             var ok = new Button { Text = I18n.T("btn.ok"), Dock = DockStyle.Right, Width = 90 };
@@ -411,13 +412,53 @@ namespace InstantaleSaveEditor
             ok.Click += (_, _) =>
             {
                 // 入力テキストを JSON としてパース。成功すれば確定、失敗すれば閉じずにエラー表示。
-                try { ResultNode = JsonNode.Parse(_t.Text); DialogResult = DialogResult.OK; Close(); }
-                catch (JsonException ex) { MessageBox.Show(this, I18n.T("msg.jsonError") + "\n" + ex.Message, I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                JsonNode node;
+                try { node = JsonNode.Parse(_t.Text); }
+                catch (JsonException ex)
+                {
+                    MessageBox.Show(this, I18n.T("msg.jsonError") + "\n" + ex.Message, I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                // 同じキーの重複はパースでは弾かれず、中身をたどったときに初めて例外になる（保存後に開けなくなる）。
+                if (DuplicateKey(_t.Text) is string dup)
+                {
+                    MessageBox.Show(this, I18n.T("msg.jsonDuplicateKey", dup), I18n.T("title.error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                ResultNode = node; DialogResult = DialogResult.OK; Close();
             };
             cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = 40 };
             bar.Controls.Add(ok); bar.Controls.Add(cancel);
             Controls.Add(_t); Controls.Add(bar);
+        }
+
+        // 同じ辞書に2回書かれたキーがあれば、その場所（"a.b.キー"）を返す。無ければ null。
+        internal static string DuplicateKey(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return Find(doc.RootElement, "");
+
+            static string Find(JsonElement e, string path)
+            {
+                if (e.ValueKind == JsonValueKind.Object)
+                {
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var p in e.EnumerateObject())
+                    {
+                        string here = path.Length == 0 ? p.Name : path + "." + p.Name;
+                        if (!seen.Add(p.Name)) return here;
+                        if (Find(p.Value, here) is string d) return d;
+                    }
+                }
+                else if (e.ValueKind == JsonValueKind.Array)
+                {
+                    int i = 0;
+                    foreach (var v in e.EnumerateArray())
+                        if (Find(v, $"{path}[{i++}]") is string d) return d;
+                }
+                return null;
+            }
         }
     }
 
@@ -440,6 +481,65 @@ namespace InstantaleSaveEditor
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         };
 
+        protected ResizableGridPanel()
+        {
+            // 行の並びがそのままセーブに書かれるため、見出しのクリックで並び替わらないようにする。
+            _grid.ColumnAdded += (_, e) => e.Column.SortMode = DataGridViewColumnSortMode.NotSortable;
+            // 整数の列はセルの確定時に確かめる。全角数字は半角に直し、読めない値は知らせて元の値へ戻す
+            //（書き戻しの ParseLong は読めない値を 0 にするため、黙って 0 で保存されるのを防ぐ）。
+            // CellValidating は EndEdit（保存前の CommitEdit）では起きないため、確定のたびに起きる CellParsing で見る。
+            _grid.CellParsing += ParseIntCell;
+        }
+
+        // 整数の列の印（IntCol で作った列と、ParseLong で読まれた列に付ける）。
+        private static readonly object IntColumnTag = new();
+        private static bool IsIntColumn(DataGridViewColumn c) => c != null && ReferenceEquals(c.Tag, IntColumnTag);
+        private static void MarkIntColumn(DataGridViewColumn c) { if (c != null && c.Tag == null) c.Tag = IntColumnTag; }
+
+        // 整数の列の編集を確定するとき、読めれば半角の数字にそろえ、読めなければ元の値のまま確定して後で知らせる
+        //（確定の途中でメッセージを出すとフォーカスの移動と重なるため、表示は遅らせる）。
+        private void ParseIntCell(object sender, DataGridViewCellParsingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            var col = _grid.Columns[e.ColumnIndex];
+            if (!IsIntColumn(col)) return;
+            string text = e.Value?.ToString() ?? "";
+            if (TryParseInteger(text, out long v))
+            {
+                e.Value = v.ToString(CultureInfo.InvariantCulture);
+                e.ParsingApplied = true;
+                return;
+            }
+            object before = _grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
+            e.Value = before;
+            e.ParsingApplied = true;
+            string header = col.HeaderText, shown = before?.ToString() ?? "";
+            Ui.Defer(this, () => MessageBox.Show(FindForm(), I18n.T("msg.gridNotInteger", header, text, shown),
+                I18n.T("title.typeError"), MessageBoxButtons.OK, MessageBoxIcon.Warning));
+        }
+
+        // 整数として読む。全角の数字・符号と前後の空白（全角を含む）は半角に直してから読む。空は読めない扱い。
+        internal static bool TryParseInteger(string s, out long v)
+        {
+            v = 0;
+            if (s == null) return false;
+            var sb = new StringBuilder(s.Length);
+            foreach (char ch in s)
+                sb.Append(ch switch
+                {
+                    >= '０' and <= '９' => (char)('0' + (ch - '０')),
+                    '－' or '−' => '-',
+                    '＋' => '+',
+                    '\u3000' => ' ',
+                    _ => ch,
+                });
+            string t = sb.ToString().Trim();
+            return t.Length > 0 && long.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out v);
+        }
+
+        // 入力途中のセルを確定する。Ctrl+S はフォーカスを移さないため、値を読み出す前に呼ぶ。
+        protected void CommitEdit() { if (_grid.IsCurrentCellInEditMode) _grid.EndEdit(); }
+
         private bool _drag;             // グリップをドラッグ中か
         private int _startY, _startH;   // ドラッグ開始時のカーソルY座標と高さ
 
@@ -461,12 +561,18 @@ namespace InstantaleSaveEditor
         }
 
         // 整数欄向けの狭い列。
+        // 整数の列として確定時に検証する（ValidateIntCell）。
         protected static DataGridViewTextBoxColumn IntCol(string h, int weight = 20)
-            => new() { HeaderText = h, FillWeight = weight };
+            => new() { HeaderText = h, FillWeight = weight, Tag = IntColumnTag };
 
-        // セル値を long として読む。空・不正は 0。ロケール非依存で解釈する。
+        // セル値を long として読む（全角数字も読む）。ロケール非依存で解釈する。
+        // 読んだ列は整数の列として以後の編集を検証する（IntCol を使わない列も、表示時の読み出しで印が付く）。
+        // 読めない値は確定時に元へ戻すためここへは来ない。空・不正のときだけ 0。
         protected static long ParseLong(DataGridViewRow r, int col)
-            => long.TryParse(r.Cells[col].Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long v) ? v : 0;
+        {
+            MarkIntColumn(r.DataGridView?.Columns[col]);
+            return TryParseInteger(r.Cells[col].Value?.ToString(), out long v) ? v : 0;
+        }
     }
 
     // ---------------- ComboBox のホイール誤操作ガード ----------------
@@ -518,7 +624,10 @@ namespace InstantaleSaveEditor
         public ResizableTextBox(int width, int height)
         {
             Size = new Size(width, height);
-            Box = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill };
+            // MaxLength の既定（32767文字）より長い値がある（ゲーム変数の to_save_texts 等）。超えると入力できなくなるため外す。
+            // AcceptsReturn: Enter で改行する。無いと、OK を AcceptButton にしたダイアログ（アイテム編集）では
+            // Enter が OK として働き、改行できずに書きかけのまま閉じる。
+            Box = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill, MaxLength = int.MaxValue };
             // 下端の細い帯。これを上下にドラッグして高さを変える。
             var grip = new Panel { Dock = DockStyle.Bottom, Height = 8, Cursor = Cursors.SizeNS, BackColor = SystemColors.ControlDark };
             // 追加順が重要: Fill を先に、Bottom を後に入れると Bottom が先に下端を確保し Box が残りを埋める。
@@ -584,7 +693,22 @@ namespace InstantaleSaveEditor
     // フォーム上の1項目とその編集ウィジェットの対応。Kind により使うウィジェットが決まる:
     //   bool→Chk / int,dbl,text,strlist→Tb / abilities→Sub(6つの能力値欄) /
     //   json→Holder / combo→Combo / lifelog→Life / relationship→Rel
-    internal sealed class FieldRef { public string Name, Kind; public TextBox Tb; public CheckBox Chk; public JsonHolder Holder; public Dictionary<string, TextBox> Sub; public ComboBox Combo; public bool IdCombo; public bool NullWhenEmpty; public LifeLogGrid Life; public RelationshipGrid Rel; }
+    internal sealed class FieldRef { public string Name, Kind; public TextBox Tb; public CheckBox Chk; public JsonHolder Holder; public Dictionary<string, TextBox> Sub; public ComboBox Combo; public bool IdCombo; public bool NullWhenEmpty; public LifeLogGrid Life; public RelationshipGrid Rel;
+        // 最後にモデルと一致していた時の画面の内容。これと同じ間は「触っていない」とみなして書き戻さない
+        //（表示した後に別の所で変わった値を、画面の古い値で巻き戻さないため）。
+        public string Shown;
+
+        // 画面の今の内容（書き戻しの要否の判定用）。即時に反映する部品（bool / json）は null。
+        public string Current() => Kind switch
+        {
+            "lifelog" => Life.ToArray().ToJsonString(),
+            "relationship" => Rel.Snapshot(),
+            "abilities" => string.Join("\n", Sub.Values.Select(b => b.Text)),
+            "combo" => Combo.Text,
+            "bool" or "json" => null,
+            _ => Tb.Text,
+        };
+    }
 
     // 1つの JsonObject の各プロパティを自動でフォーム化する汎用コントロール。
     // 値の型ごとに最適なウィジェットを割り当て、編集はフォーカスアウト時に即モデルへ反映する。
@@ -594,6 +718,10 @@ namespace InstantaleSaveEditor
         private static readonly HashSet<string> LongText = new()
         { "overview","structure_description","story","descriptions","description","profile","personality",
           "look_description","request_summary","client_statement","speech_style","combat_log","to_save_texts" };
+
+        // 小数を取りうる数値の項目。今の値がたまたま整数（0 など）でも小数欄にする（整数欄だと 12.5 を入れられない）。
+        // 実セーブでは NPC の experience_point の約3割が小数。書き戻すときは、整数で書ける値は整数で書く。
+        private static readonly HashSet<string> FractionalFields = new() { "experience_point" };
 
         // 能力値(6項目)とその日本語表示。ability_scores / original_ability_scores を専用欄として埋め込む。
         private static readonly (string key, string jp)[] AbilityKeys =
@@ -615,8 +743,8 @@ namespace InstantaleSaveEditor
         // Leave（フォーカスアウト）でしかモデルへ書かない部品（config / attributes / 文字列辞書）の確定処理。
         // メニューのショートカット（Ctrl+S）はフォーカスを移さないため Leave が発火せず、
         // これらの編集が保存に乗らない。Apply() から同じ処理を呼べるよう登録しておく。
-        // false を返したものは型エラーとして保存を中断する。
-        private readonly List<Func<bool>> _commits = new();
+        // 型エラーなら (項目, 期待する型) を返す（null は成功）。保存を中断する。
+        private readonly List<Func<(string field, string type)?>> _commits = new();
         private Control _injected;   // 呼び出し側が所有する差し込みコントロール（破棄対象外）
         // フィールド名 → ComboBox ファクトリ。Bind 前に RegisterComboField で登録し Bind 後にクリアしないこと。
         // idPrefixed=true は "ID: 名前" 形式の表示から ID 部分だけを保存するコンボ（エリア/施設/NPC 参照）。
@@ -632,9 +760,14 @@ namespace InstantaleSaveEditor
         public Func<string, string> PartyNpcNamer { get; set; }
         public Func<string, bool> PartyNpcIsDead { get; set; }
         public Func<IEnumerable<(string id, string name, bool dead)>> PartyNpcCandidates { get; set; }
+        // PartyChanging: 出し入れの直前に呼ぶ（false なら中止）。PartyChanged: 出し入れの直後に呼ぶ。
+        // 同じ NPC を表示中のワールドタブの入力を先に確定し、後で表示し直すのに使う。
+        public Func<bool> PartyChanging { get; set; }
+        public Action PartyChanged { get; set; }
         // PartyNpcResolver: NPC ID → NPC 本体（無ければ null）。出し入れに合わせた "同行中" の付け外しと追加前の確認に使う。
         public Func<string, JsonObject> PartyNpcResolver { get; set; }
-        // ワールドの言語（GameText.LanguageOf）。relationship の無い NPC をパーティへ入れるときの初期値に使う。
+        // ワールドの言語（GameText.LanguageOf）。relationship の無い NPC をパーティへ入れるときの初期値と、
+        // ApplyAttributeSchema で書くアイテムの能力値の鍵の綴りに使う。
         public string GameLanguage { get; set; } = "ja";
 
         // connections（接続先ID配列）専用 GUI のためのフック。ConnectionCandidates が設定されている時のみ有効。
@@ -670,8 +803,10 @@ namespace InstantaleSaveEditor
         // 既定は false（従来通り JSON 編集ボタン）。WorldTab が NPC 編集時に true にする。
         public bool SkillsGridEnabled { get; set; }
 
-        // enemies / boss / events（クエスト部品）をクエスト作成と同等の構造化編集パネル
-        //（QuestComponentListPanel / QuestBossPanel）にするか。
+        // quest / story_quest をクエスト作成と同じように直せる欄にするか。true のとき:
+        //   enemies / boss / events … 構造化編集パネル（QuestComponentListPanel / QuestBossPanel）
+        //   area（舞台）            … 名前・描写・場所・雰囲気の欄（QuestStagePanel。null や形の違うものは JSON 編集のまま）
+        //   題名・依頼主名・依頼概要・依頼主の心情 … 欄の右に「テンプレ」ボタン（QuestTemplateUi）
         // 既定は false（従来通り JSON 編集ボタン）。WorldTab が quest / story_quest 編集時に true にする。
         public bool QuestComponentsEnabled { get; set; }
 
@@ -690,7 +825,8 @@ namespace InstantaleSaveEditor
         public Func<string, string> DefaultImageForDetail { get; set; }
 
         private ComboBox _itemDetailCombo;   // attributes 展開時に生成した item_detail プルダウン（item_type 連動更新用）
-        private TextBox _imageSrcBox;        // image_src の入力欄（既定画像の自動反映先）
+        private FieldRef _imageSrcField;     // image_src の入力欄（既定画像の自動反映先）
+        private Action _itemDetailSynced;    // item_detail 欄の「最後に見せた値」を今の内容にそろえる（Track の戻り値）
         private Action _imageSrcRefresh;     // image_src プレビューの再描画
         private bool _suppressDetailEvents;  // item_detail 候補の再構築中にイベント連動を抑止するフラグ
         private TableLayoutPanel _attrsInner;  // attributes 展開先の内側テーブル（作り替え時に差し替える）
@@ -758,8 +894,17 @@ namespace InstantaleSaveEditor
             _obj = null; DisposeHost(); _fields.Clear(); _commits.Clear();
             _obj = obj;
             _itemDetailCombo = null; _attrsInner = null; _attrsOuter = null; _attrsObj = null;
-            _imageSrcBox = null; _imageSrcRefresh = null;
+            _imageSrcField = null; _imageSrcRefresh = null; _itemDetailSynced = null;
             if (obj == null) return;
+            BuildRows(obj, injectControl, injectAfterKey, reorder, keyOrder);
+            // 以後の Apply() は、ここから変わった欄だけを書き戻す。
+            foreach (var f in _fields) f.Shown = f.Current();
+        }
+
+        // Bind の本体。項目の並びを決めて行を組み立てる。
+        private void BuildRows(JsonObject obj, Control injectControl, string injectAfterKey,
+                               (string move, string after)? reorder, IEnumerable<string> keyOrder)
+        {
 
             // 表示するキーの並び。keyOrder 指定時はその集合・順序、未指定なら obj の全キー。
             // reorder 指定時はモデルを変えずに表示順だけ入れ替える。
@@ -808,31 +953,38 @@ namespace InstantaleSaveEditor
             _host.Controls.Add(t1);
         }
 
-        // 保存前の最終確定。各ウィジェットの値をモデルへ書き戻す。型エラーがあれば false。
+        // 保存前・表示の切り替え前の最終確定。画面で変わった欄だけをモデルへ書き戻す。型エラーがあれば false。
         // 通常はフォーカスアウト時に反映済みだが、未確定のまま保存した場合の保険でもある。
+        // 型エラーの欄があっても残りは最後まで書き戻す（途中で止めると、後ろにある life_log や
+        // relationship の編集が、別のレコードへ切り替えたときに失われるため）。
         public bool Apply()
         {
             if (_obj == null) return true;
+            (string field, string type)? error = null;
             // 即時反映のみの部品を先に確定する（Ctrl+S では Leave が発火しないため）。
-            foreach (var c in _commits) if (!c()) return false;
+            foreach (var c in _commits.ToList()) error = c() is { } e && error == null ? e : error;
             foreach (var f in _fields)
             {
+                string now = f.Current();
+                if (now == null || now == f.Shown) { if (f.Tb != null) Ok(f.Tb); continue; }
+                string before = f.Shown;
+                f.Shown = now;
                 switch (f.Kind)
                 {
-                    case "bool": _obj[f.Name] = f.Chk.Checked; break;
                     // 数値は表示（InvariantCulture）と同じ表記で解釈する。OS のロケールに依存させない。
                     case "int":
-                        if (!long.TryParse(f.Tb.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long lv)) return Fail(f.Name, I18n.T("type.integer"));
-                        _obj[f.Name] = lv; break;
+                        if (long.TryParse(f.Tb.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long lv)) { _obj[f.Name] = lv; Ok(f.Tb); }
+                        else { f.Shown = before; Bad(f.Tb); error ??= (f.Name, I18n.T("type.integer")); }
+                        break;
                     case "dbl":
-                        if (!double.TryParse(f.Tb.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv)) return Fail(f.Name, I18n.T("type.number"));
-                        _obj[f.Name] = dv; break;
+                        if (ParseNumber(f.Tb.Text) is JsonNode dn) { _obj[f.Name] = dn; Ok(f.Tb); }
+                        else { f.Shown = before; Bad(f.Tb); error ??= (f.Name, I18n.T("type.number")); }
+                        break;
                     case "text": _obj[f.Name] = LineEnds.FromBox(f.Tb.Text); break;
                     case "strlist": _obj[f.Name] = ToStringArray(f.Tb.Text); break;
                     case "abilities":
                         CommitAbilities(f.Name, f.Sub);   // 各欄の入力をそのまま反映（非破壊。空欄は null、構造は維持）
                         break;
-                    case "json": if (f.Holder.Changed) _obj[f.Name] = f.Holder.Node; break;
                     case "lifelog": _obj[f.Name] = f.Life.ToArray(); break;
                     case "relationship": _obj[f.Name] = f.Rel.ToObject(); break;
                     case "combo":
@@ -843,14 +995,53 @@ namespace InstantaleSaveEditor
                         if (raw.Length == 0 && f.NullWhenEmpty) { _obj[f.Name] = null; break; }
                         if (f.IdCombo)
                         {
-                            int col = raw.IndexOf(':');
-                            _obj[f.Name] = col > 0 ? raw[..col].Trim() : raw;
+                            // 名前だけを打った欄も、候補が1件に決まれば ID へ直す。決まらなければ知らせて表示した時の値へ戻し、
+                            // モデルは変えない（元から入っていた未知の値も残る）。
+                            string match = AreaComboHelper.MatchItem(f.Combo, raw, out int hits);
+                            if (match == null)
+                            {
+                                f.Shown = before;
+                                f.Combo.Text = before ?? "";
+                                AreaComboHelper.NotifyUnresolved(f.Combo, raw, hits);
+                                break;
+                            }
+                            if (f.Combo.Text != match) { f.Combo.Text = match; f.Shown = match; }
+                            int col = match.IndexOf(':');
+                            _obj[f.Name] = col > 0 ? match[..col].Trim() : match;
                         }
                         else _obj[f.Name] = raw;
                         break;
                 }
             }
-            return true;
+            return error is not { } bad || Fail(bad.field, bad.type);
+        }
+
+        // Leave でしかモデルへ書かない欄を登録する。画面の内容が変わったときだけ write を呼び、
+        // false（型エラー）なら赤くして書き戻さない。Apply() からも同じ確定処理を呼ぶ。
+        // 戻り値は「欄の今の内容をモデルと一致したものとみなす」処理。Leave を経ずにモデルへ直接書いたら呼ぶ
+        //（呼ばないと、手で元の値に戻したときに「触っていない」と判定されて書き戻されない）。
+        private Action Track(Control c, Func<bool> write, string field = null, string type = null)
+            => Track(c, write, out _, field, type);
+        // commit に確定処理そのもの（Leave と同じ。欄の内容が変わっていれば write を呼ぶ）を返す版。
+        // Leave を経ずに欄の内容を入れ替えたとき（「テンプレ」で流し込んだ等）に、その場でモデルへ確定するのに使う。
+        private Action Track(Control c, Func<bool> write, out Func<bool> commit, string field = null, string type = null)
+        {
+            string shown = c.Text;
+            bool Commit()
+            {
+                if (_obj == null || c.IsDisposed) return true;
+                if (c.Text != shown)
+                {
+                    if (!write()) { if (c is TextBox b) Bad(b); return false; }
+                    shown = c.Text;
+                }
+                if (c is TextBox ok) Ok(ok);
+                return true;
+            }
+            c.Leave += (_, _) => Commit();
+            _commits.Add(() => Commit() ? null : (field, type));
+            commit = Commit;
+            return () => shown = c.Text;
         }
 
         // 型エラー時の共通メッセージ表示（false を返して呼び出し側で中断させる）。
@@ -937,12 +1128,16 @@ namespace InstantaleSaveEditor
             // boss（単一の敵。なしは空オブジェクト）は選択/編集/なしのパネルで編集する（有効時のみ）。
             if (QuestComponentsEnabled && field == "boss" && val is not JsonValue)
             { AddQuestBossRow(t, row); return; }
+            // area（舞台。name / layout_description / locations / atomosphere）は項目ごとの欄にする（有効時のみ）。
+            // null（舞台がまだ無い story_quest）や形の違うものは JSON 編集のまま。
+            if (QuestComponentsEnabled && field == "area" && QuestStagePanel.CanShow(val))
+            { AddQuestStageRow(t, row, (JsonObject)val); return; }
             // steps（free 施設プログラムの命令列）は行番号付き一覧＋並べ替えのパネルで編集する。
             // prices / payouts（キー→{unit, mult}）は行編集パネル。いずれも有効時のみ・Apply() の対象外。
             if (FreeProgramEnabled && field == "steps" && val is JsonArray fpSteps)
             { AddFreeProgramStepsRow(t, row, fpSteps); return; }
             if (FreeProgramEnabled && (field == "prices" || field == "payouts") && val is JsonObject fpRates)
-            { AddFreeProgramRateRow(t, row, fpRates); return; }
+            { AddFreeProgramRateRow(t, row, field, fpRates); return; }
             // image_src（画像の相対パス）は、画像一覧から選べるプレビュー付き欄で表示する（有効時のみ）。
             if (field == "image_src" && ImageSrcPickerEnabled && val is JsonValue)
             { AddImageSrcRow(t, row, field, val.ToString()); return; }
@@ -976,7 +1171,8 @@ namespace InstantaleSaveEditor
                     // ないため TryGetValue<long>/<double> がいずれも false になる。ここで文字列欄に落とすと
                     // Apply() が数値を文字列として書き戻し（例: age "22"）、ゲームの読込で弾かれて登場しない。
                     // GetValueKind で数値と判定し、整数として取れれば整数欄・無理なら小数欄にする。
-                    if (TryGetInteger(jv, out long lv))
+                    // 小数を取りうる項目（FractionalFields）は、今の値が整数でも小数欄にする。
+                    if (!FractionalFields.Contains(field) && TryGetInteger(jv, out long lv))
                     {
                         var tb = new TextBox { Text = lv.ToString(), Width = 160 };
                         var fr = new FieldRef { Name = field, Kind = "int", Tb = tb };
@@ -985,7 +1181,10 @@ namespace InstantaleSaveEditor
                     }
                     else
                     {
-                        var tb = new TextBox { Text = GetNumber(jv).ToString(CultureInfo.InvariantCulture), Width = 160 };
+                        // 整数の値は整数のまま見せる（double を経ると大きな整数が指数表記になる）。
+                        string shown = TryGetInteger(jv, out long whole) ? whole.ToString(CultureInfo.InvariantCulture)
+                                                                        : GetNumber(jv).ToString(CultureInfo.InvariantCulture);
+                        var tb = new TextBox { Text = shown, Width = 160 };
                         var fr = new FieldRef { Name = field, Kind = "dbl", Tb = tb };
                         tb.Leave += (_, _) => CommitField(fr);
                         t.Controls.Add(tb, 1, row); _fields.Add(fr);
@@ -1001,14 +1200,14 @@ namespace InstantaleSaveEditor
                         rtb.Value = s;   // LF 単独の改行を CRLF に直して表示する
                         var fr = new FieldRef { Name = field, Kind = "text", Tb = rtb.Box };
                         rtb.Box.Leave += (_, _) => CommitField(fr);
-                        t.Controls.Add(rtb, 1, row); _fields.Add(fr);
+                        t.Controls.Add(WithQuestTemplate(field, rtb, v => { rtb.Value = v; CommitField(fr); }), 1, row); _fields.Add(fr);
                     }
                     else
                     {
                         var tb = new TextBox { Text = s, Dock = DockStyle.Fill };
                         var fr = new FieldRef { Name = field, Kind = "text", Tb = tb };
                         tb.Leave += (_, _) => CommitField(fr);
-                        t.Controls.Add(tb, 1, row); _fields.Add(fr);
+                        t.Controls.Add(WithQuestTemplate(field, tb, v => { tb.Text = v; CommitField(fr); }), 1, row); _fields.Add(fr);
                     }
                 }
             }
@@ -1038,16 +1237,17 @@ namespace InstantaleSaveEditor
             void RefreshPreview()
             {
                 var old = pic.Image;
-                pic.Image = LoadAssetImage(Settings.Current?.GameAssetRoot, tb.Text);
+                pic.Image = LoadAssetImage(tb.Text);
                 old?.Dispose();
             }
             tb.Leave += (_, _) => { CommitField(fr); RefreshPreview(); };
             btn.Click += (_, _) =>
             {
-                string assetRoot = Settings.Current?.GameAssetRoot ?? "";
-                if (string.IsNullOrEmpty(assetRoot))
-                { MessageBox.Show(I18n.T("imgpick.noAssetRoot"), I18n.T("imgpick.title"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-                using var dlg = new ImagePickerDialog(assetRoot, tb.Text);
+                // 画像の探し先（ゲーム導入先と ModLoader の絵の置き場）が1つも無いときだけ止める。
+                // ModLoader だけを設定していても、MOD の絵は選べる。
+                if (ModLoaderLink.AssetRoots().Count == 0)
+                { MessageBox.Show(I18n.T("imgpick.noAssetRoots"), I18n.T("imgpick.title"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+                using var dlg = new ImagePickerDialog(Settings.Current?.GameAssetRoot ?? "", tb.Text);
                 if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrEmpty(dlg.ResultPath))
                 { tb.Text = dlg.ResultPath; CommitField(fr); RefreshPreview(); }
             };
@@ -1057,26 +1257,30 @@ namespace InstantaleSaveEditor
             inner.Controls.Add(btn, 2, 0);
             t.Controls.Add(inner, 1, row);
             _fields.Add(fr);
-            _imageSrcBox = tb; _imageSrcRefresh = RefreshPreview;   // item_detail 連動で書き換える対象
+            _imageSrcField = fr; _imageSrcRefresh = RefreshPreview;   // item_detail 連動で書き換える対象
             RefreshPreview();
         }
 
         // item_detail に対応する既定画像を image_src 欄・モデル・プレビューへ反映する（フック設定時のみ）。
         private void ApplyDefaultImageForDetail(string detail)
         {
-            if (DefaultImageForDetail == null || _imageSrcBox == null || _obj == null) return;
+            if (DefaultImageForDetail == null || _imageSrcField == null || _obj == null) return;
             string img = DefaultImageForDetail(detail) ?? "";
-            _imageSrcBox.Text = img;
+            // ゲームの場所が未設定だと画像を探せない。今のパスを空で潰さずに残す。
+            if (img.Length == 0 && string.IsNullOrEmpty(Settings.Current?.GameAssetRoot)) return;
+            _imageSrcField.Tb.Text = img;
             _obj["image_src"] = img;
+            _imageSrcField.Shown = img;   // モデルと一致した。手で元の値に戻したら書き戻されるように
             _imageSrcRefresh?.Invoke();
         }
 
         // アセット先からの相対パスで画像を読み込む（プレビュー用）。解決不能・未設定・例外時は null。
         // 元PNGをロックしないよう ReadAllBytes→MemoryStream 経由で複製を返す。
         // image_src をゲーム導入先（と ModLoader の絵の置き場）から解決して読む（ModLoaderLink.ShownAsset。描き直しが入ならその絵）。
-        private static Image LoadAssetImage(string assetRoot, string rel)
+        // ゲーム導入先が空でも、ModLoader の絵の置き場で見つかれば読む（GameAssetRoot を直接は見ない）。
+        private static Image LoadAssetImage(string rel)
         {
-            if (string.IsNullOrEmpty(assetRoot) || string.IsNullOrEmpty(rel)) return null;
+            if (string.IsNullOrEmpty(rel)) return null;
             try
             {
                 string full = ModLoaderLink.ShownAsset(rel);
@@ -1110,9 +1314,7 @@ namespace InstantaleSaveEditor
                 var rtb = new ResizableTextBox(480, 72) { Dock = DockStyle.Top, Margin = new Padding(3, 3, 3, 8) };
                 rtb.Value = J.Str(map, kv.Key);
                 string k = kv.Key;
-                bool Commit() { if (_obj != null && !rtb.Box.IsDisposed) map[k] = rtb.Value; return true; }
-                rtb.Box.Leave += (_, _) => Commit();
-                _commits.Add(Commit);
+                Track(rtb.Box, () => { map[k] = rtb.Value; return true; });
                 inner.Controls.Add(rtb, 1, r);
                 r++;
             }
@@ -1169,9 +1371,7 @@ namespace InstantaleSaveEditor
                 { DropDownStyle = ComboBoxStyle.DropDown, Width = 220, AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.ListItems };
                 cb.Text = J.Str(_attrsObj, "item_detail");
                 // _attrsObj は ApplyAttributeSchema で差し替わるため、フィールドを都度読む。
-                bool CommitDetail() { if (_obj != null && _attrsObj != null && !cb.IsDisposed) _attrsObj["item_detail"] = cb.Text.Trim(); return true; }
-                cb.Leave += (_, _) => CommitDetail();
-                _commits.Add(CommitDetail);
+                _itemDetailSynced = Track(cb, () => { if (_attrsObj != null) _attrsObj["item_detail"] = cb.Text.Trim(); return true; });
                 _itemDetailCombo = cb;
                 inner.Controls.Add(cb, 1, r);
                 PopulateItemDetail();   // 初期候補を現在の item_type から流し込む
@@ -1182,6 +1382,7 @@ namespace InstantaleSaveEditor
                     if (_obj == null || _suppressDetailEvents) return;
                     string d = cb.Text.Trim();
                     _attrsObj["item_detail"] = d;
+                    _itemDetailSynced?.Invoke();
                     ApplyDefaultImageForDetail(d);
                 };
                 r++;
@@ -1219,11 +1420,19 @@ namespace InstantaleSaveEditor
             }
 
             // 新しい attributes を [item_detail, スキーマのキー…] の順で組み直す（既存値は複製で保持）。
+            // スキーマの鍵は日本語の原文。ゲームは品の能力値の鍵をワールドの言語で書くため、GameLanguage の綴りで書く。
+            // 値は同じ意味の鍵を綴り（言語）を問わず探して引き継ぐ（英語の品の Sell Price を 売価 の値として残す）。
             var rebuilt = new JsonObject();
             if (detailDropdown || _attrsObj.ContainsKey("item_detail"))
                 rebuilt["item_detail"] = detail;
             foreach (var key in statKeys)
-                rebuilt[key] = _attrsObj[key] is JsonValue v ? v.DeepClone() : JsonValue.Create(0L);
+            {
+                string src = GameText.AttrSource(key) ?? key;
+                string spelled = GameText.Tr(src, GameLanguage);
+                if (rebuilt.ContainsKey(spelled)) continue;
+                string have = _attrsObj.ContainsKey(spelled) ? spelled : GameText.AttrKey(_attrsObj, src);
+                rebuilt[spelled] = have != null && _attrsObj[have] is JsonValue v ? v.DeepClone() : JsonValue.Create(0L);
+            }
 
             _obj["attributes"] = rebuilt;
             _attrsObj = rebuilt;
@@ -1274,10 +1483,11 @@ namespace InstantaleSaveEditor
         }
 
         // prices / payouts を FreeProgramRatePanel で表示・編集する（辞書へ即時反映）。
-        private void AddFreeProgramRateRow(TableLayoutPanel t, int row, JsonObject rates)
+        private void AddFreeProgramRateRow(TableLayoutPanel t, int row, string field, JsonObject rates)
         {
             var panel = new FreeProgramRatePanel();
             panel.Bind(rates);
+            _commits.Add(() => panel.Commit() ? null : (field, I18n.T("type.number")));   // 欄を離れる前の Ctrl+S 用
             t.Controls.Add(panel, 1, row);
         }
 
@@ -1287,6 +1497,38 @@ namespace InstantaleSaveEditor
             var panel = new QuestBossPanel();
             panel.Bind(_obj);
             t.Controls.Add(panel, 1, row);
+        }
+
+        // area（舞台）を QuestStagePanel の4つの欄で表示する。各欄は Track で登録し、変えた欄だけを area へ書く
+        //（Leave と Apply の両方で確定。触っていない欄は書かないので、ほかで変わった値を巻き戻さない）。
+        // area は差し替えず中身だけを書くため、4項目以外のキーがあっても残る。
+        private void AddQuestStageRow(TableLayoutPanel t, int row, JsonObject area)
+        {
+            var p = new QuestStagePanel(area);
+            var commits = new Dictionary<Control, Func<bool>>();
+            Track(p.NameBox, () => { area["name"] = p.NameBox.Text.Trim(); return true; }, out var c1);
+            commits[p.NameBox] = c1;
+            Track(p.LayoutBox.Box, () => { area["layout_description"] = p.LayoutBox.Value; return true; }, out var c2);
+            commits[p.LayoutBox.Box] = c2;
+            Track(p.LocationsBox, () =>
+            {
+                var arr = new JsonArray();
+                foreach (var loc in QuestCreator.SplitLocations(p.LocationsBox.Text)) arr.Add(loc);
+                area["locations"] = arr;
+                return true;
+            }, out var c3);
+            commits[p.LocationsBox] = c3;
+            Track(p.AtmosphereBox, () => { area["atomosphere"] = p.AtmosphereBox.Text.Trim(); return true; });
+            p.TemplateApplied = c => { if (commits.TryGetValue(c, out var commit)) commit(); };
+            t.Controls.Add(p, 1, row);
+        }
+
+        // quest の文章欄（QuestTemplateUi.TextFields）なら、欄の右に「テンプレ」ボタンを付けた枠を返す（有効時のみ）。
+        // setter は流し込んだ値を欄へ入れてモデルへ確定する。対象外の欄は input をそのまま返す。
+        private Control WithQuestTemplate(string field, Control input, Action<string> setter)
+        {
+            if (!QuestComponentsEnabled || !QuestTemplateUi.TextFields.TryGetValue(field, out var tf)) return input;
+            return QuestTemplateUi.WithButton(input, I18n.T(tf.labelKey), tf.getter, setter);
         }
 
         // ラベル列固定・値列可変の2列テーブル（config / attributes の展開で共用）。
@@ -1307,6 +1549,16 @@ namespace InstantaleSaveEditor
             if (jv.TryGetValue<long>(out value)) return true;
             if (jv.TryGetValue<int>(out int i)) { value = i; return true; }
             value = 0; return false;
+        }
+
+        // 小数欄の入力を数値ノードにする（表示と同じ InvariantCulture）。整数で書ける値は整数（long）で書く
+        //（小数を取りうる項目でも、整数の値はゲームも整数で持つ。long を先に試すので大きな整数も桁を落とさない）。読めなければ null。
+        private static JsonNode ParseNumber(string text)
+        {
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long l)) return l;
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) || double.IsNaN(d) || double.IsInfinity(d)) return null;
+            if (d == Math.Floor(d) && Math.Abs(d) < 9e15) return (long)d;
+            return d;
         }
 
         // 数値の JsonValue を double として取り出す（バッキング型に依らず数値を得る）。
@@ -1332,29 +1584,21 @@ namespace InstantaleSaveEditor
             {
                 var tb = new TextBox { Text = lv.ToString(), Width = 160 };
                 // 不正値は赤くするだけで書き込まない。Apply（保存直前）では型エラーとして中断させる。
-                bool Commit()
+                Track(tb, () =>
                 {
-                    if (_obj == null || tb.IsDisposed) return true;
-                    if (long.TryParse(tb.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n))
-                    { map[key] = n; Ok(tb); return true; }
-                    tb.BackColor = Color.MistyRose; return false;
-                }
-                tb.Leave += (_, _) => Commit();
-                _commits.Add(() => Commit() || Fail(key, I18n.T("type.integer")));
+                    if (!long.TryParse(tb.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n)) return false;
+                    map[key] = n; return true;
+                }, key, I18n.T("type.integer"));
                 inner.Controls.Add(tb, 1, r);
             }
             else if (jv != null && jv.GetValueKind() == JsonValueKind.Number)
             {
                 var tb = new TextBox { Text = GetNumber(jv).ToString(CultureInfo.InvariantCulture), Width = 160 };
-                bool Commit()
+                Track(tb, () =>
                 {
-                    if (_obj == null || tb.IsDisposed) return true;
-                    if (double.TryParse(tb.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double n))
-                    { map[key] = n; Ok(tb); return true; }
-                    tb.BackColor = Color.MistyRose; return false;
-                }
-                tb.Leave += (_, _) => Commit();
-                _commits.Add(() => Commit() || Fail(key, I18n.T("type.number")));
+                    if (!double.TryParse(tb.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double n)) return false;
+                    map[key] = n; return true;
+                }, key, I18n.T("type.number"));
                 inner.Controls.Add(tb, 1, r);
             }
             else if (map[key] is not JsonValue)
@@ -1390,9 +1634,7 @@ namespace InstantaleSaveEditor
         private Control MakePlainStringBox(JsonObject map, string key, string val)
         {
             var tb = new TextBox { Text = val, Dock = DockStyle.Fill };
-            bool Commit() { if (_obj != null && !tb.IsDisposed) map[key] = tb.Text; return true; }
-            tb.Leave += (_, _) => Commit();
-            _commits.Add(Commit);
+            Track(tb, () => { map[key] = tb.Text; return true; });
             return tb;
         }
 
@@ -1426,15 +1668,11 @@ namespace InstantaleSaveEditor
                 var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = 200 };
                 cb.Items.AddRange(new object[] { "incomplete", "completed" });
                 cb.Text = val;
-                bool CommitCombo() { if (_obj != null && !cb.IsDisposed) cfg[key] = cb.Text.Trim(); return true; }
-                cb.Leave += (_, _) => CommitCombo();
-                _commits.Add(CommitCombo);
+                Track(cb, () => { cfg[key] = cb.Text.Trim(); return true; });
                 return cb;
             }
             var tb = new TextBox { Text = val, Dock = DockStyle.Fill };
-            bool Commit() { if (_obj != null && !tb.IsDisposed) cfg[key] = tb.Text; return true; }
-            tb.Leave += (_, _) => Commit();
-            _commits.Add(Commit);
+            Track(tb, () => { cfg[key] = tb.Text; return true; });
             return tb;
         }
 
@@ -1453,7 +1691,7 @@ namespace InstantaleSaveEditor
             var rtb = new ResizableTextBox(520, 110) { Dock = DockStyle.Top, Margin = new Padding(3, 3, 3, 8) };
             rtb.Box.Text = string.Join(Environment.NewLine, arr.Select(n => n?.ToString() ?? ""));
             var fr = new FieldRef { Name = field, Kind = "strlist", Tb = rtb.Box };
-            rtb.Box.Leave += (_, _) => { if (_obj != null) { _obj[field] = ToStringArray(rtb.Box.Text); Ok(rtb.Box); } };
+            rtb.Box.Leave += (_, _) => CommitField(fr);
             t.Controls.Add(rtb, 1, row);
             _fields.Add(fr);
         }
@@ -1502,19 +1740,24 @@ namespace InstantaleSaveEditor
         private void CommitField(FieldRef f)
         {
             if (_obj == null) return;
+            if (f.Tb.Text == f.Shown) { Ok(f.Tb); return; }   // 触っていない欄は書き戻さない
             switch (f.Kind)
             {
                 // 数値は表示（InvariantCulture）と同じ表記で解釈する。OS のロケールに依存させない。
                 case "int":
-                    if (long.TryParse(f.Tb.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long lv)) { _obj[f.Name] = lv; Ok(f.Tb); } else Bad(f.Tb);
+                    if (long.TryParse(f.Tb.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long lv)) { _obj[f.Name] = lv; Ok(f.Tb); } else { Bad(f.Tb); return; }
                     break;
                 case "dbl":
-                    if (double.TryParse(f.Tb.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv)) { _obj[f.Name] = dv; Ok(f.Tb); } else Bad(f.Tb);
+                    if (ParseNumber(f.Tb.Text) is JsonNode dn) { _obj[f.Name] = dn; Ok(f.Tb); } else { Bad(f.Tb); return; }
                     break;
                 case "text":
                     _obj[f.Name] = LineEnds.FromBox(f.Tb.Text); Ok(f.Tb);
                     break;
+                case "strlist":
+                    _obj[f.Name] = ToStringArray(f.Tb.Text); Ok(f.Tb);
+                    break;
             }
+            f.Shown = f.Tb.Text;
         }
 
         // 検証結果の背景色（Ok=通常色 / Bad=不正値を赤系で示す）。
@@ -1609,10 +1852,12 @@ namespace InstantaleSaveEditor
                         var del = new Button { Text = I18n.T("btn.delete"), AutoSize = true };
                         del.Click += (_, _) =>
                         {
+                            if (PartyChanging?.Invoke() == false) return;
                             int idx = FindIndex(Party(), cid);
                             if (idx >= 0) Party().RemoveAt(idx);
                             // ゲームの会話・移動の分岐は名簿ではなく relationship の "同行中" を見るため、一緒に外す。
                             PartyMembers.MarkLeft(PartyNpcResolver?.Invoke(cid));
+                            PartyChanged?.Invoke();
                             // Fill() はこのボタン自身を破棄するため、クリック処理が終わってから作り直す。
                             Ui.Defer(outer, Fill);
                         };
@@ -1650,8 +1895,10 @@ namespace InstantaleSaveEditor
                             I18n.T("party.warn.header", cname) + "\n\n" + string.Join("\n\n", warns.Select(k => I18n.T(k))) + "\n\n" + I18n.T("party.warn.confirm"),
                             I18n.T("title.confirm"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                         return;
+                    if (PartyChanging?.Invoke() == false) return;
                     if (FindIndex(Party(), id) < 0) Party().Add(id);
                     PartyMembers.MarkJoined(npc, GameLanguage);
+                    PartyChanged?.Invoke();
                     // 画面のパーティ欄は枠が3つしかなく、超えた分は表示されない（会話・戦闘には加わる）。
                     if (Party().Count(n => (n?.ToString() ?? "") != "player") == PartyMembers.HudSlots + 1)
                         MessageBox.Show(this, I18n.T("party.info.hudLimit"), I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1759,7 +2006,7 @@ namespace InstantaleSaveEditor
                 using var d = new JsonEditDialog(I18n.T("title.editField", LabelOf(captured)), holder.Node);
                 if (d.ShowDialog(this) == DialogResult.OK)
                 {
-                    holder.Node = d.ResultNode; holder.Changed = true; lbl.Text = J.Preview(holder.Node);
+                    holder.Node = d.ResultNode; lbl.Text = J.Preview(holder.Node);
                     if (_obj != null) _obj[captured] = d.ResultNode;
                 }
             };
@@ -1785,9 +2032,28 @@ namespace InstantaleSaveEditor
                     cb.Items.Add($"{kv.Key}: {name}");
                 }
             AutoFill(cb, currentVal);
-            cb.Leave += (_, _) => AutoFill(cb, cb.Text);
+            TrackLeave(cb);
             return cb;
         }
+
+        // 集落（町・村・都市。クエスト作成の発注拠点の候補と同じ）だけのエリア一覧の ComboBox を作る（quest の neighboring_settlement_id 用）。
+        // 今の値のエリアは集落でなくても候補に残す（名前を出し、選び直さない限りそのままにするため）。
+        public static ComboBox MakeSettlementCombo(JsonObject areas, string currentVal)
+        {
+            var cb = MakeBase();
+            string cur = ExtractId(currentVal ?? "");
+            if (areas != null)
+                foreach (var kv in areas.OrderBy(p => p.Key.Length).ThenBy(p => p.Key))
+                {
+                    var o = kv.Value as JsonObject;
+                    if (!IsSettlement(o) && kv.Key != cur) continue;
+                    cb.Items.Add($"{kv.Key}: {J.Str(o, "name", kv.Key)}");
+                }
+            AutoFill(cb, currentVal);
+            TrackLeave(cb);
+            return cb;
+        }
+        public static bool IsSettlement(JsonObject area) => J.Str(area, "size") is "town" or "village" or "city";
 
         // areas 配下のノード一覧の ComboBox を作る。
         // matchArea が指定されていれば該当エリアのノードのみ、なければ全エリアのノードを列挙する。
@@ -1796,7 +2062,7 @@ namespace InstantaleSaveEditor
             var cb = MakeBase();
             FillNodeItems(cb, areas, matchArea);
             AutoFill(cb, currentVal);
-            cb.Leave += (_, _) => AutoFill(cb, cb.Text);
+            TrackLeave(cb);
             return cb;
         }
 
@@ -1833,7 +2099,7 @@ namespace InstantaleSaveEditor
             var cb = MakeBase();
             FillFacilityItems(cb, areas, matchArea, ExtractId(currentVal));
             AutoFill(cb, currentVal);
-            cb.Leave += (_, _) => AutoFill(cb, cb.Text);
+            TrackLeave(cb);
             return cb;
         }
 
@@ -1894,7 +2160,7 @@ namespace InstantaleSaveEditor
             AutoCompleteSource = AutoCompleteSource.ListItems,
         };
 
-        // テキストが純粋な ID なら対応する "ID: 名前" 形式へ補完する。
+        // テキストが純粋な ID なら対応する "ID: 名前" 形式へ補完する（初期表示用。未知の値はそのまま残す）。
         private static void AutoFill(ComboBox cb, string val)
         {
             if (string.IsNullOrEmpty(val)) { cb.Text = ""; return; }
@@ -1902,6 +2168,82 @@ namespace InstantaleSaveEditor
             foreach (string item in cb.Items)
                 if (item.Split(':')[0].Trim() == id) { cb.Text = item; return; }
             cb.Text = val;
+        }
+
+        // 最後に受け入れた欄の内容（コンボごと）。確定できない入力はこれへ戻す。
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComboBox, AcceptedText> Accepted = new();
+        private sealed class AcceptedText { public string Value; }
+
+        // 初期表示の後に呼ぶ。今の内容を受け入れ済みとし、欄を離れたら Commit で確かめる。
+        private static void TrackLeave(ComboBox cb)
+        {
+            Accepted.AddOrUpdate(cb, new AcceptedText { Value = cb.Text });
+            cb.Leave += (_, _) => Commit(cb);
+        }
+
+        // 欄の入力を確定する。ID か "ID: 名前" か名前の完全一致で候補が1件に決まれば "ID: 名前" にする。
+        // 決まらなければ知らせて、最後に受け入れた内容（元から入っていた未知の値を含む）へ戻す。空欄はそのまま受け入れる。
+        // 保存前の確定（Ctrl+S は Leave を起こさない）でも呼ぶ。戻り値は確定後の欄の内容。
+        public static string Commit(ComboBox cb)
+        {
+            if (cb == null || cb.IsDisposed) return cb?.Text ?? "";
+            var box = Accepted.GetValue(cb, c => new AcceptedText { Value = c.Text });
+            string text = cb.Text.Trim();
+            if (text == (box.Value ?? "").Trim()) return cb.Text;
+            if (text.Length == 0) { box.Value = cb.Text = ""; return ""; }
+            string match = MatchItem(cb, text, out int hits);
+            if (match != null)
+            {
+                if (cb.Text != match) cb.Text = match;
+                box.Value = match;
+                return match;
+            }
+            cb.Text = box.Value ?? "";
+            NotifyUnresolved(cb, text, hits);
+            return cb.Text;
+        }
+
+        // 入力を候補の項目へ解決する。項目そのもの → ID（":" の前）→ 名前の完全一致の順に見る。
+        // 名前は "ID: 名前"・"ID: 名前 [エリア名]"・死亡の印つきのどれでも、印や [エリア名] を除いた名前でも一致とする。
+        // 1件に決まらなければ null（nameHits に名前で当たった件数。2以上なら同名が複数）。
+        // 候補が1つも無いコンボ（一覧を作れない）は入力をそのまま返す。
+        public static string MatchItem(ComboBox cb, string text, out int nameHits)
+        {
+            nameHits = 0;
+            text = (text ?? "").Trim();
+            var items = cb.Items.OfType<string>().ToList();
+            if (text.Length == 0 || items.Count == 0) return text;
+            string exact = items.FirstOrDefault(it => it.Trim() == text);
+            if (exact != null) return exact;
+            string id = ExtractId(text);
+            string byId = items.FirstOrDefault(it => ExtractId(it) == id);
+            if (byId != null) return byId;
+            var named = items.Where(it => NamesOf(it).Contains(text)).ToList();
+            nameHits = named.Count;
+            return named.Count == 1 ? named[0] : null;
+        }
+
+        // 項目 "ID: 名前[ [エリア名]][（死亡）]" の名前の書き方の候補。
+        private static HashSet<string> NamesOf(string item)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            int col = item.IndexOf(':');
+            if (col < 0) return set;
+            string name = item[(col + 1)..].Trim();
+            set.Add(name);
+            string dead = I18n.T("suffix.dead");
+            if (!string.IsNullOrEmpty(dead) && name.EndsWith(dead, StringComparison.Ordinal))
+                set.Add(name = name[..^dead.Length].Trim());
+            if (name.EndsWith(']') && name.LastIndexOf(" [", StringComparison.Ordinal) is int b and > 0)
+                set.Add(name[..b].Trim());
+            return set;
+        }
+
+        // 確定できない入力を知らせる（Leave の中から出すとフォーカスの移動と重なるため、表示は後に回す）。
+        public static void NotifyUnresolved(Control anchor, string text, int nameHits)
+        {
+            string msg = nameHits > 1 ? I18n.T("msg.idCombo.ambiguous", text, nameHits) : I18n.T("msg.idCombo.noMatch", text);
+            Ui.Defer(anchor, () => MessageBox.Show(anchor?.FindForm(), msg, I18n.T("title.confirm"), MessageBoxButtons.OK, MessageBoxIcon.Warning));
         }
     }
 }

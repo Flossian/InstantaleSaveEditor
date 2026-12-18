@@ -123,6 +123,20 @@ namespace InstantaleSaveEditor
 
         public void Bind(JsonObject model) { _model = model; Rebuild(); }
 
+        // 欄を離れる前の入力を確定する処理（Ctrl+S はフォーカスを移さないため、保存前に Commit() で呼ぶ）。
+        private readonly List<Action> _keyCommits = new();
+        private readonly List<Func<bool>> _valueCommits = new();
+
+        // 未確定の入力を辞書へ書く。倍率が数値でなければ false。
+        // キー名の変更は値を複製して辞書を作り直すので、値の欄を先に確定する。
+        public bool Commit()
+        {
+            bool ok = true;
+            foreach (var c in _valueCommits.ToList()) ok &= c();
+            foreach (var c in _keyCommits.ToList()) c();
+            return ok;
+        }
+
         // 行テーブルを作り直す。キー名の変更は辞書の作り替えになるため、確定ごとに全体を再構築する。
         private void Rebuild()
         {
@@ -130,6 +144,7 @@ namespace InstantaleSaveEditor
             // 呼ばれるため、破棄しないと行の TextBox/Button のハンドルが溜まり続ける。
             // 行内の削除ボタン・キー欄からは自分自身を破棄することになるため、
             // それらの呼び出しは Ui.Defer 経由にしてある。
+            _keyCommits.Clear(); _valueCommits.Clear();
             Ui.DisposeChildren(_rows);
             _rows.RowStyles.Clear();
             if (_model == null) return;
@@ -161,24 +176,31 @@ namespace InstantaleSaveEditor
         private Control KeyBox(string key)
         {
             var tb = new TextBox { Text = key, Dock = DockStyle.Fill };
-            tb.Leave += (_, _) =>
+            bool renamed = false;   // 作り直しを待つ間に2度確定しない
+            void Commit()
             {
                 string nk = tb.Text.Trim();
-                if (nk == key) return;
+                if (renamed || tb.IsDisposed || nk == key) return;
                 if (nk.Length == 0 || _model.ContainsKey(nk)) { tb.Text = key; return; }
                 // 値ノードは親を持ったままでは別の辞書へ入れられないため、クローンを取ってから入れ替える。
                 var kept = _model.Select(p => (Key: p.Key == key ? nk : p.Key, Val: p.Value?.DeepClone())).ToList();
                 _model.Clear();
                 foreach (var (k, v) in kept) _model[k] = v;
+                renamed = true;
                 Ui.Defer(this, Rebuild);   // Leave 処理中にこの欄自身を破棄しないよう後回しにする
-            };
+            }
+            tb.Leave += (_, _) => Commit();
+            _keyCommits.Add(Commit);
             return tb;
         }
 
         private Control UnitBox(JsonObject val)
         {
             var tb = new TextBox { Text = J.Str(val, "unit"), Dock = DockStyle.Fill };
-            tb.Leave += (_, _) => val["unit"] = tb.Text.Trim();
+            string shown = tb.Text;
+            bool Commit() { if (!tb.IsDisposed && tb.Text != shown) { val["unit"] = tb.Text.Trim(); shown = tb.Text; } return true; }
+            tb.Leave += (_, _) => Commit();
+            _valueCommits.Add(Commit);
             return tb;
         }
 
@@ -187,12 +209,21 @@ namespace InstantaleSaveEditor
         {
             double cur = J.Dbl(val, "mult", 1.0);
             var tb = new TextBox { Text = cur.ToString(CultureInfo.InvariantCulture), Dock = DockStyle.Fill };
-            tb.Leave += (_, _) =>
+            string shown = tb.Text;
+            bool Commit()
             {
-                if (double.TryParse(tb.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
-                { val["mult"] = d; tb.BackColor = SystemColors.Window; }
-                else tb.BackColor = Color.MistyRose;
-            };
+                if (tb.IsDisposed) return true;
+                if (tb.Text != shown)
+                {
+                    if (!double.TryParse(tb.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
+                    { tb.BackColor = Color.MistyRose; return false; }
+                    val["mult"] = d; shown = tb.Text;
+                }
+                tb.BackColor = SystemColors.Window;
+                return true;
+            }
+            tb.Leave += (_, _) => Commit();
+            _valueCommits.Add(Commit);
             return tb;
         }
 

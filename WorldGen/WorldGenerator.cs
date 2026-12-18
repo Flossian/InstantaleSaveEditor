@@ -58,6 +58,9 @@ namespace InstantaleSaveEditor
         private double _ownerEpithetChance = 0.20;
         private double _adventurerEpithetChance = 0.60;
         private int[] _difficultyBase = null!;    // area index ごとの難易度基準値（開始集落からの距離で決まる）
+        // 1つの世界の中で使った名前。立ち絵は characters\{名前}\、背景は backgrounds\{施設名}\ に置かれ、
+        // 同じ名前だと別の人・別の施設が同じ絵を使うため、世界の中では重ねない。
+        private HashSet<string> _usedNpcNames = null!, _usedNpcBaseNames = null!, _usedFacilityNames = null!;
 
         // 生成の入口。world_data 一式（areas / npcs / quests / story_quests / index）をシードから組み立てる。
         public JsonObject Generate(GenOptions opt)
@@ -72,12 +75,17 @@ namespace InstantaleSaveEditor
             _enemyNames = EnemyNames.Load();
             _eventNames = EventNames.Load();
             _node = _fac = _npc = _quest = 0;
+            _usedNpcNames = new HashSet<string>(StringComparer.Ordinal);
+            _usedNpcBaseNames = new HashSet<string>(StringComparer.Ordinal);
+            _usedFacilityNames = new HashSet<string>(StringComparer.Ordinal);
             _ownerEpithetChance = opt.OwnerEpithetChance;
             _adventurerEpithetChance = opt.AdventurerEpithetChance;
 
             int settlements = Math.Max(1, opt.Settlements);
             int dungeons = settlements * DungeonsPerSettlement;   // 集落ごとに固定 3 つ
-            string worldName = string.IsNullOrWhiteSpace(opt.Name) ? _rng.Pick(Require(_worldNames.Names(), "worlds.json")) : opt.Name.Trim();
+            // 名前を指定しても乱数は同じだけ引く（自動で決まった名前を欄に入れて生成し直しても、同じワールドになるように）。
+            string rolledName = _rng.Pick(Require(_worldNames.Names(), "worlds.json"));
+            string worldName = string.IsNullOrWhiteSpace(opt.Name) ? rolledName : opt.Name.Trim();
 
             var areas = new JsonObject();
             _npcs = new JsonObject();
@@ -114,27 +122,36 @@ namespace InstantaleSaveEditor
             {
                 string ownerId = s.ToString();
                 var questIds = new JsonArray();
+                // 初期依頼3件の難易度は、ゲームと同じく街ごとの範囲から重ならないように選ぶ。
+                // Sample は引いた順で返すので、易しい順に並べ直す（中ボスは並びの2件目から付けるため。乱数は引かない）。
+                var difficulties = _rng.Sample(QuestDifficultyRange(s, settlements), DungeonsPerSettlement);
+                difficulties.Sort();
                 for (int d = 0; d < DungeonsPerSettlement; d++)
                 {
                     string aid = (settlements + s * DungeonsPerSettlement + d).ToString();
-                    areas[aid] = BuildDungeon(aid, dungeonNames[dungeonNameIdx++]);
+                    var dungeon = BuildDungeon(aid, dungeonNames[dungeonNameIdx++]);
+                    areas[aid] = dungeon;
 
                     string qid = (_quest++).ToString();
-                    quests[qid] = BuildQuest(qid, aid, ownerId, difficulty: d + 1);
+                    quests[qid] = BuildQuest(qid, dungeon, ownerId, difficulties[d], withMiniboss: d >= 1);
                     questIds.Add(qid);
                 }
                 ((JsonObject)areas[ownerId])["quests"] = questIds;
             }
 
-            // --- ストーリークエスト（開始集落以外を昇順難易度で巡る） ---
+            // --- ストーリークエスト（ゲームの世界と同じ5件。難易度 14・28・42・56・70） ---
+            // 置く街は開始集落以外から、難易度基準値がその依頼の難易度に近い街を選ぶ（序盤の依頼を終盤の街に置かない）。
             var storyPool = Require(_questNames.StoryTitles, "quests.json (story_titles)");
-            int storyCount = Math.Min(settlements - 1, storyPool.Count);
+            int storyCount = Math.Min(Math.Min(settlements - 1, StoryQuestCount), storyPool.Count);
             var storyTitles = PickDistinct(storyPool, storyCount);
+            var storyTowns = Enumerable.Range(1, settlements - 1).ToList();
             for (int i = 0; i < storyCount; i++)
             {
                 string sid = i.ToString();
-                // 難易度テーブルの上限(100)を超えるとゲーム側が KeyError で落ちるため頭打ちにする。
-                storyQuests[sid] = BuildStoryQuest(sid, storyTitles[i], (i + 1).ToString(), Math.Min((i + 1) * 14, 100));
+                int difficulty = (i + 1) * 14;
+                int town = storyTowns.OrderBy(t => Math.Abs(_difficultyBase[t] - difficulty)).ThenBy(t => t).First();
+                storyTowns.Remove(town);
+                storyQuests[sid] = BuildStoryQuest(sid, storyTitles[i], town.ToString(), difficulty);
             }
 
             // --- ルート ---
@@ -175,6 +192,29 @@ namespace InstantaleSaveEditor
             },
             ["days_elapsed"] = 0,
         };
+
+        private const int StoryQuestCount = 5;          // ゲームの世界のストーリークエストの数（段階表示も「n/5」）
+        private const int QuestDifficultyMax = 76;      // ゲームの依頼難易度の上限（QUEST_DIFFICULTY_VALUE_MAX）
+
+        // 9 集落の標準レイアウトで、ゲームが街 id ごとに初期依頼の難易度を引く範囲 range(lo, hi)（hi は含まない）。
+        // ModLoader の GAME.md §2.9「街の中身と初期依頼は初訪問で作られる」の表の写し。
+        private static readonly (int lo, int hi)[] FixedQuestDifficultyRange =
+            { (1, 6), (3, 11), (19, 28), (47, 57), (11, 19), (28, 37), (57, 67), (37, 47), (67, 77) };
+
+        // 街 s の初期依頼の難易度の候補。9 集落はゲームの表、それ以外は難易度基準値の前後（1〜76 に収める）。
+        private List<int> QuestDifficultyRange(int s, int settlements)
+        {
+            int lo, hi;
+            if (settlements == FixedQuestDifficultyRange.Length) (lo, hi) = FixedQuestDifficultyRange[s];
+            else
+            {
+                int b = _difficultyBase[s];
+                lo = Math.Max(1, b - 4);
+                hi = Math.Min(QuestDifficultyMax, b + 5) + 1;
+                if (hi - lo < DungeonsPerSettlement) lo = Math.Max(1, hi - DungeonsPerSettlement);
+            }
+            return Enumerable.Range(lo, hi - lo).ToList();
+        }
 
         // ---------------- 集落の固定レイアウト（9 集落） ----------------
         // area id 順のサイズ。0:town 1:village 2:city 3:town 4:village 5:city 6:village 7:town 8:city
@@ -273,9 +313,9 @@ namespace InstantaleSaveEditor
                 ?? throw new InvalidOperationException("namelist の名前プールが空です: facilities.json (ward_names)");
             var wardPlans = new (string ward, string[] services, bool withLocation)[]
             {
-                (_rng.Pick(wardPools[0]), new[]{ "inn", "guild" },                       true),
-                (_rng.Pick(wardPools[1]), new[]{ "general_store", "blacksmith", "specialty_shop" }, false),
-                (_rng.Pick(wardPools[2]), new[]{ "administrative_office", "medical_facility", "training_facility" }, true),
+                (PickUniqueFacilityName(wardPools[0], name), new[]{ "inn", "guild" },                       true),
+                (PickUniqueFacilityName(wardPools[1], name), new[]{ "general_store", "blacksmith", "specialty_shop" }, false),
+                (PickUniqueFacilityName(wardPools[2], name), new[]{ "administrative_office", "medical_facility", "training_facility" }, true),
             };
 
             var wardIds = new List<int>();
@@ -328,7 +368,7 @@ namespace InstantaleSaveEditor
                     AddOwnerNpc(ownerId, svc, areaId, fid.ToString(), areaDifficulty);
                     wardConns.Add(fid.ToString());
                 }
-                facilities[wardId.ToString()] = Facility(_rng.Pick(wardPools[3]), wardId, "区画。", "ward", null, null, wardConns);
+                facilities[wardId.ToString()] = Facility(PickUniqueFacilityName(wardPools[3], name), wardId, "区画。", "ward", null, null, wardConns);
             }
 
             int exitId = _fac++;
@@ -389,12 +429,15 @@ namespace InstantaleSaveEditor
         }
 
         // ---------------- ダンジョン ----------------
-        // ダンジョン area を生成する（dungeon_location 施設 3〜5 個の単一ノード構成。NPC は置かない）。
+        // ダンジョン area を生成する（入口＋dungeon_location 施設 3〜5 個の単一ノード構成。NPC は置かない）。
+        // ゲームの依頼のダンジョンと同じく、先頭は「{名前} - 入口」の施設で、入口はそこを指す。
         private JsonObject BuildDungeon(string areaId, string name)
         {
             var facilities = new JsonObject();
             int count = _rng.Range(3, 5);
             var locNames = PickDistinct(Require(_dungeonNames.Locations, "dungeons.json (locations)"), count);
+            locNames.Insert(0, $"{name} - 入口");
+            count++;
             int firstFid = _fac;
             for (int i = 0; i < count; i++)
             {
@@ -513,8 +556,24 @@ namespace InstantaleSaveEditor
             var pool = (gameTier != null ? _names.Names(facilityType, PoolTier(gameTier)) : null)
                 ?? _names.Names(facilityType);
             if (pool == null || pool.Count == 0) return facilityType;
+            return PickUniqueFacilityName(pool, townName);
+        }
+
+        // 名前の候補（{0} は町名）から、世界の中でまだ使っていないものを選ぶ。
+        // 使い切ったら町名を前に付け（「{町名}の〜」。町名が入っている候補はそのまま）、それでも重なれば番号を付ける。
+        private string PickUniqueFacilityName(IReadOnlyList<string> pool, string townName)
+        {
+            string Fill(string t) => t.Contains("{0}") ? string.Format(t, townName) : t;
+            var free = pool.Select(Fill).Distinct().Where(n => !_usedFacilityNames.Contains(n)).ToList();
+            if (free.Count > 0)
+            {
+                string pick = _rng.Pick(free);
+                _usedFacilityNames.Add(pick);
+                return pick;
+            }
             string template = _rng.Pick(pool);
-            return template.Contains("{0}") ? string.Format(template, townName) : template;
+            string name = template.Contains("{0}") ? Fill(template) : $"{townName}の{template}";
+            return Unique(name, _usedFacilityNames);
         }
 
         // 施設タイプごとの固定説明文（description と施設主 NPC の profile に使う）。
@@ -535,21 +594,39 @@ namespace InstantaleSaveEditor
 
         // ---------------- NPC ヘルパ ----------------
         // カテゴリ(young woman 等)から性別を判定し、npc.json の性別別プールから名前を選ぶ。
-        private string PickNpcName(string category)
+        // 世界の中でまだ使っていない名前を選ぶ（使い切ったら重なりを許し、呼び出し側で二つ名を付けて区別する）。
+        private string PickNpcName(string category, out bool exhausted)
         {
-            bool female = category.Contains("woman") || category.Contains("girl");
-            return _rng.Pick(Require(_npcNames.Names(female), female ? "npc.json (female)" : "npc.json (male)"));
+            var pool = Require(_npcNames.Names(IsFemale(category)), IsFemale(category) ? "npc.json (female)" : "npc.json (male)");
+            var free = pool.Where(n => !_usedNpcBaseNames.Contains(n)).ToList();
+            exhausted = free.Count == 0;
+            string name = _rng.Pick(exhausted ? pool : free);
+            _usedNpcBaseNames.Add(name);
+            return name;
         }
+
+        private static bool IsFemale(string category) => category.Contains("woman") || category.Contains("girl");
 
         // 二つ名を確率 epithetChance で名前の前に付与（例:「死神」アーサー / 紅蓮のアーサー）。
         // 既定は冒険者(adventure)60%・施設主20%（設定画面で変更可）。
+        // 名前の候補を使い切ったときは二つ名を必ず付け、それでも重なれば番号を付ける（世界の中で同じ名前を作らない）。
         private string PickNpcName(string category, double epithetChance)
         {
-            string name = PickNpcName(category);
+            string name = PickNpcName(category, out bool exhausted);
             var epithets = _npcNames.Epithets;
-            if (epithets != null && _rng.Chance(epithetChance))
+            bool withEpithet = _rng.Chance(epithetChance) || exhausted;
+            if (epithets != null && withEpithet)
                 name = _rng.Pick(epithets) + name;
-            return name;
+            return Unique(name, _usedNpcNames);
+        }
+
+        // used に無ければそのまま、あれば「名前 2」「名前 3」… の空いているものにして used へ足す。
+        private static string Unique(string name, HashSet<string> used)
+        {
+            string outName = name;
+            for (int i = 2; used.Contains(outName); i++) outName = $"{name} {i}";
+            used.Add(outName);
+            return outName;
         }
 
         // 施設主 NPC を生成して _npcs へ登録する（職業=施設タイプ、配置=その施設）。
@@ -578,9 +655,10 @@ namespace InstantaleSaveEditor
         private int JitterDifficulty(int baseValue) => Math.Max(1, baseValue + _rng.Range(-4, 5));
 
         // カテゴリから年齢のおおよその範囲を決めてランダムに値を入れる。
+        // 子どもはゲームの綴り（young boy / young girl）と、以前の候補の綴り（young_boy / young_girl）の両方を受ける。
         private int PickAgeForCategory(string category) => category switch
         {
-            "young_boy" or "young_girl" => _rng.Range(6, 12),
+            "young boy" or "young girl" or "young_boy" or "young_girl" => _rng.Range(6, 12),
             "teenage boy" or "teenage girl" => _rng.Range(13, 17),
             "young man" or "young woman" => _rng.Range(18, 29),
             "middle-aged man" or "middle-aged woman" => _rng.Range(30, 54),
@@ -597,8 +675,14 @@ namespace InstantaleSaveEditor
             // LOD1 では null のままなので変更しない）。
             int difficultyLevel = JitterDifficulty(areaDifficulty);
             int experienceLevel = JitterDifficulty(areaDifficulty);
+            // 外見の語は、髪・目・服を1語ずつ（性別に合うもの）と、その他の特徴を2語。
+            // 両立しない髪の語が一緒に付いたり、男性にドレスが付いたりしないようにする。
+            bool female = IsFemale(category);
             var look = new JsonArray { lookHead };
-            foreach (var t in _rng.Sample(Require(_npcNames.LookTags, "npc.json (look_tags)"), 5)) look.Add(t);
+            look.Add(_rng.Pick(Require(_npcNames.LookHair(female), "npc.json (look_hair)")));
+            look.Add(_rng.Pick(Require(_npcNames.LookEyes, "npc.json (look_eyes)")));
+            look.Add(_rng.Pick(Require(_npcNames.LookClothes(female), "npc.json (look_clothes)")));
+            foreach (var t in _rng.Sample(Require(_npcNames.LookFeatures, "npc.json (look_features)"), 2)) look.Add(t);
 
             return new JsonObject
             {
@@ -683,21 +767,33 @@ namespace InstantaleSaveEditor
         }
 
         // ---------------- クエスト ----------------
-        // ダンジョンに対応する通常クエストを生成する（敵2〜3体、難易度2以上は中ボス追加、イベント1〜2件、ボス1体）。
-        private JsonObject BuildQuest(string id, string dungeonAreaId, string settlementId, int difficulty)
+        // ダンジョンに対応する通常クエストを生成する（敵2〜3体、2件目以降は中ボス追加、イベント1〜2件、ボス1体）。
+        // 舞台の名前と場所は、行き先のダンジョンから写す（ゲームの依頼と同じく、area.name はダンジョン名、
+        // locations は入口以外の施設名）。落とす品の価値は依頼の難易度に合わせる。
+        private JsonObject BuildQuest(string id, JsonObject dungeon, string settlementId, int difficulty, bool withMiniboss)
         {
             var questPool = _questNames.Names();
             string questTitle = questPool != null
                 ? _rng.Pick(questPool)
                 : _rng.Pick(Require(_questNames.TitleAdjectives, "quests.json (title_adjectives)"))
                   + _rng.Pick(Require(_questNames.TitleNouns, "quests.json (title_nouns)"));
-            var locs = J.StrArr(PickDistinct(Require(_dungeonNames.Locations, "dungeons.json (locations)"), 3));
+            string entranceFid = "";
+            JsonObject dungeonFacilities = null;
+            foreach (var (_, nd) in WorldSync.EnumNodes(dungeon))
+            {
+                entranceFid = J.Str(nd, "entrance_facility");
+                dungeonFacilities = J.Obj(nd, "facilities");
+                break;
+            }
+            var locs = new JsonArray();
+            foreach (var kv in dungeonFacilities ?? new JsonObject())
+                if (kv.Key != entranceFid && kv.Value is JsonObject f) locs.Add(J.Str(f, "name"));
 
             var enemies = new JsonArray();
             int enemyCount = _rng.Range(2, 3);
-            for (int i = 0; i < enemyCount; i++) enemies.Add(BuildMonster());
-            // 難易度2以上のクエストには中ボスを1体加える
-            if (difficulty >= 2) enemies.Add(BuildMiniboss());
+            for (int i = 0; i < enemyCount; i++) enemies.Add(FitDrops(BuildMonster(), difficulty));
+            // 2件目以降の依頼には中ボスを1体加える
+            if (withMiniboss) enemies.Add(FitDrops(BuildMiniboss(), difficulty));
 
             var events = new JsonArray();
             var eventPool = Require(_eventNames.Events, "events.json (events)");
@@ -712,20 +808,20 @@ namespace InstantaleSaveEditor
                 ["client_statement"] = "最近、おかしな気配を感じる。\nどうか調べてもらえないだろうか。",
                 ["area"] = new JsonObject
                 {
-                    ["name"] = $"{questTitle}の現場",
+                    ["name"] = J.Str(dungeon, "name"),
                     ["layout_description"] = "入り組んだ通路の奥に、開けた空間がいくつか点在している。",
                     ["locations"] = locs,
                     ["atomosphere"] = "normal",
                 },
                 ["events"] = events,
                 ["enemies"] = enemies,
-                ["boss"] = BuildBoss(),
+                ["boss"] = FitDrops(BuildBoss(), difficulty),
                 ["difficulty"] = difficulty,
                 ["neighboring_settlement_id"] = settlementId,
                 ["id"] = id,
                 ["quest_type"] = "normal_quest",
                 ["config"] = new JsonObject { ["status"] = "incomplete", ["level_of_detail"] = 1 },
-                ["quest_area_id"] = dungeonAreaId,
+                ["quest_area_id"] = J.Str(dungeon, "id"),
             };
         }
 
@@ -738,6 +834,17 @@ namespace InstantaleSaveEditor
 
         private JsonObject BuildBoss()
             => (JsonObject)_rng.Pick(Require(_enemyNames.Bosses, "enemies.json (bosses)")).DeepClone();
+
+        // 落とす品の価値（value）を依頼の難易度の前後（-2〜+7、1〜76）に付け直す。
+        // value は品の値段と強さの段階で、雛形の値のままだと序盤の依頼から終盤級の品が出る。
+        private JsonObject FitDrops(JsonObject enemy, int difficulty)
+        {
+            if (J.Arr(J.Obj(enemy, "data"), "drops") is JsonArray drops)
+                foreach (var d in drops)
+                    if (d is JsonObject drop && drop.ContainsKey("value"))
+                        drop["value"] = Math.Clamp(difficulty + _rng.Range(-2, 7), 1, QuestDifficultyMax);
+            return enemy;
+        }
 
         // ---------------- ストーリークエスト ----------------
         private static JsonObject BuildStoryQuest(string id, string title, string settlementId, int difficulty) => new()

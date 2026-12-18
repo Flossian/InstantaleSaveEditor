@@ -180,7 +180,7 @@
   <tr><th>項目</th><th>説明</th></tr>
   <tr><td>開く... (Ctrl+O)</td><td>セーブ／ワールドデータを読み込みます。ウィンドウへの JSON ファイルのドラッグ＆ドロップでも開けます。</td></tr>
   <tr><td>最近開いたファイル <span class="badge">v9.2</span></td><td>最近開いたファイル（最大 10 件）を一覧から開き直します。</td></tr>
-  <tr><td>上書き保存 (Ctrl+S)</td><td>開いているファイルにそのまま保存します。書き込みは一時ファイルへ行ってから置き換えるため、保存中に異常終了してもセーブ本体は壊れません。<span class="badge">v10.3</span></td></tr>
+  <tr><td>上書き保存 (Ctrl+S)</td><td>開いているファイルにそのまま保存します。書き込みは一時ファイルへ行ってから置き換えるため、保存中に異常終了してもセーブ本体は壊れません。<span class="badge">v10.3</span><br>開いた後にゲームなどがそのファイルを書き換えていたときは、上書きする前に確認します。 <span class="badge">v11.1</span></td></tr>
   <tr><td>名前を付けて保存... (Ctrl+Shift+S)</td><td>別名・別の場所に保存します。</td></tr>
   <tr><td>JSONをエクスポート...</td><td>読みやすい整形 JSON を書き出します（中身の確認・バックアップ用。ゲームには読み込めません）。</td></tr>
   <tr><td>終了</td><td>ツールを閉じます。</td></tr>
@@ -193,21 +193,21 @@
   <tr><td>クエストをテンプレ化...</td><td>既存の world_data / savedata からクエストのテンプレと部品（敵・ボス・イベント）を <code>templates/</code> フォルダへ書き出します。<a href="#quest">詳細</a>。</td></tr>
   <tr><td>NPCをインポート... <span class="badge">v7</span></td><td>NPC パッケージ（zip）を読み込み、配置先を指定して現在のワールドへ取り込みます。<a href="#npcio">詳細</a>。</td></tr>
   <tr><td>施設をインポート... <span class="badge">v10.1</span></td><td>施設パッケージ（zip）を読み込み、配置エリア・接続先を指定して現在のワールドへ取り込みます。<a href="#facilityio">詳細</a>。</td></tr>
-  <tr><td>プレイヤーをNPCに... <span class="badge">v7</span></td><td>プレイヤーを NPC に変換して <code>npcs</code> へ追加、または zip として書き出します。<a href="#player2npc">詳細</a>。</td></tr>
+  <tr><td>プレイヤーをNPCとして出力... <span class="badge">v7</span></td><td>プレイヤーを NPC に変換して <code>npcs</code> へ追加、または zip として書き出します。<a href="#player2npc">詳細</a>。</td></tr>
   <tr><td>プレイヤーをプリセット化... <span class="badge">v10</span></td><td>プレイヤーをゲームのキャラ作成画面で選べるキャラクタープリセットとして出力します。<a href="#player2preset">詳細</a>。</td></tr>
   <tr><td>ワールドデータをクリーンアップ... <span class="badge">v9</span></td><td><code>world_data.json</code> のストーリークエストの進行を未完了に戻し、全 NPC のログ・記憶を消して関係を初期化します。<code>savedata.json</code> は変わりません。<a href="#cleanup">詳細</a>。</td></tr>
   <tr><td>ワールドデータの修正... <span class="badge">v11.1</span></td><td>NPC に残った関係・会話の記録と、居場所の食い違いを、人と項目を選んで直します。<a href="#worldfix">詳細</a>。</td></tr>
   <tr><td>ワールドデータと突き合わせ... <span class="badge">v10.5</span></td><td>savedata.json にあって <code>world_data.json</code> に無いエリア・施設・NPC を一覧から選んで写します。<a href="#worldsync">詳細</a>。</td></tr>
   <tr><td>立ち絵のパスを張り替え <span class="badge">v10.6</span></td><td>別の PC で作られた世界で、NPC・プレイヤーの <code>image_src</code> が他人のユーザーフォルダを指したままのものを、手元の画像へ張り替えます。<a href="#image">詳細</a>。</td></tr>
-  <tr><td>quest_event_logを圧縮... <span class="badge">v10.1</span></td><td>肥大化した <code>quest_event_log</code> を最新数ターン分だけ残して切り詰めます。<a href="#questlog">詳細</a>。</td></tr>
+  <tr><td>quest_event_logを圧縮... <span class="badge">v10.1</span></td><td>肥大化した <code>quest_event_log</code> を最新の 3 件（プレイヤーの入力 3 回分）だけ残して切り詰めます。<a href="#questlog">詳細</a>。</td></tr>
   <tr><td>全体をJSONで編集...</td><td>データ全体を JSON テキストとして直接編集します（上級者向け）。</td></tr>
 </table>
 <h3>設定 <span class="badge">v7</span></h3>
 <table>
   <tr><th>項目</th><th>説明</th></tr>
-  <tr><td>バックアップ...</td><td>上書き保存時の自動バックアップの ON/OFF・保存先・世代の自動削除を設定します。<a href="#settings">詳細</a>。</td></tr>
-  <tr><td>言語...</td><td>UI の表示言語（日本語／英語／簡体字中国語／ロシア語など）を切り替えます。<a href="#settings">詳細</a>。</td></tr>
-  <tr><td>その他...</td><td>ウィンドウサイズの記憶／固定などを設定します。<a href="#settings">詳細</a>。</td></tr>
+  <tr><td>バックアップ設定...</td><td>上書き保存時の自動バックアップの ON/OFF・保存先・世代の自動削除を設定します。<a href="#settings">詳細</a>。</td></tr>
+  <tr><td>言語/Language...</td><td>UI の表示言語（日本語／英語／簡体字中国語／ロシア語など）を切り替えます。<a href="#settings">詳細</a>。</td></tr>
+  <tr><td>全般設定...</td><td>ウィンドウサイズの記憶／固定・ゲーム導入先・インベントリの格子・NPC エクスポートなどを設定します。<a href="#settings">詳細</a>。</td></tr>
   <tr><td>ModLoader連携... <span class="badge">v11</span></td><td>InstantaleModLoader のフォルダを指定し、装備枠追加 MOD の装備欄と装備画像追加 MOD の絵をインベントリに表示します。<a href="#modloader">詳細</a>。</td></tr>
 </table>
 <div class="note">
@@ -241,6 +241,8 @@
 <ul>
   <li>長い文章はリサイズ可能なテキスト枠、配列や複雑な構造は「JSON編集...」ボタンで編集します。</li>
   <li>所有者・等級・現在地など、値が未設定（<code>null</code>）の項目もプルダウンで選べます。空欄のまま保存すると <code>null</code> のままになります。<span class="badge">v10.3</span></li>
+  <li>エリア・施設・主などの ID のプルダウンには、番号のほか名前を打っても選べます（保存のときに「ID: 名前」へ直します）。同じ名前が複数ある・当たる候補が無いときは知らせて、元の値に戻します。<span class="badge">v11.1</span></li>
+  <li>NPC の経験値（<code>experience_point</code>）は、今の値が整数でも小数を入力できます。<span class="badge">v11.1</span></li>
   <li>ツリー上部の「JSON直接編集」ボタンで、選択中の項目（world_data／index／NPC・エリア等の各レコード）を生の JSON テキストとして丸ごと編集できます。フォームでは直せない壊れたデータの修復にも使えます。<span class="badge">v10</span></li>
   <li>NPC を選ぶと説明文の下に画像パネル（<a href="#image">詳細</a>）、facility（拠点）を選ぶと背景画像（クリックで原寸表示。差し替え不可）が表示されます。</li>
   <li>ダンジョン（<code>size</code> が <code>dungeon</code> の <code>areas</code>）は dungeon として別ツリーに表示されます（操作は通常の <code>areas</code> と同じ）。</li>
@@ -257,7 +259,8 @@
   エリアの新規作成では、拠点（village / town / city）はノード・施設を持たない未生成の形で作ります（到着時にゲームが中身と初期依頼3件を作ります）。<span class="badge">v10.5</span>
   元からある 9 つの拠点以外では、初期依頼の難易度が 1〜76 の全域から選ばれます（序盤のエリアの隣に足しても高難度の依頼が出ることがあります）。 <span class="badge">v10.6</span><br>
   施設の新規作成では、主（<code>owner</code>）を持つ種類（宿・店・ギルドなど。通路・ダンジョンの場所以外）のとき、主の NPC も一緒に作れます。主の <code>job</code> は施設の種類と同じにします（ゲームが作る主は全員そうなっており、店の品揃えは主の持ち物から作られます）。 <span class="badge">v10.6</span><br>
-  施設の主を選び直したときは、死亡扱いの NPC なら警告し、<code>job</code> が施設の種類と違えば合わせるか確認します。 <span class="badge">v10.6</span>
+  施設の主を選び直したときは、死亡扱いの NPC なら警告し、<code>job</code> が施設の種類と違えば合わせるか確認します。 <span class="badge">v10.6</span><br>
+  施設の主になっている NPC を死亡（<code>config.is_dead</code>）にすると、その施設に話せる相手がいなくなることを知らせ、続けるか確認します。<span class="badge">v11.1</span>
 </div>
 <div class="note">
   <strong>ワールドデータ（world_data.json）への反映</strong> <span class="badge">v10.5</span><br>
@@ -265,13 +268,20 @@
 </div>
 <div class="warn">
   エリア・施設の削除では、<strong>そのツリー上の下位ノード（配下の施設など）もまとめて削除</strong>されます。<span class="badge">v10.1</span>
-  まとめて消える施設の件数と名前は、削除の確認画面に表示されます。<span class="badge">v10.3</span>
+  まとめて消える施設の件数と名前は、削除の確認画面に表示されます。<span class="badge">v10.3</span><br>
+  エリアを消すと、そのエリアを拠点や行き先にしているクエストも一緒に消えます（ストーリークエストは消さずに残すので、確認画面で知らせます）。free 施設のプログラムを消すと、それを使っていた施設のプログラムの指定も外します。<span class="badge">v11.1</span>
+</div>
+<div class="warn">
+  <strong>削除できないもの</strong> <span class="badge">v11.1</span><br>
+  主人公が今いるエリア・施設（配下の施設を含む）と、セーブした時点で主人公と会話の途中の NPC（<code>game_variables</code> の <code>in_conversation</code>）は削除できません。ゲームが読み込んだときに相手を番号で引けずに落ちるためです。先に主人公の居場所を移す／ゲームで会話を終えて保存してください。
 </div>
 <div class="note">
   <strong>複製・削除の整合性</strong> <span class="badge">v10.3</span><br>
-  施設・エリア・クエストを複製すると ID を採番し直し、接続やクエストの掲示先も新しい ID へ張り替えます（free 施設のプログラムも一緒に複製されます）。
+  施設・エリア・クエストを複製すると ID を採番し直します。施設の複製は接続先にも双方向に張り、クエストの複製は複製元と同じエリアに掲示します（free 施設のプログラムも一緒に複製されます）。
+  エリアの複製は、エリアの中の施設どうしの接続だけを新しい ID へ張り替え、ほかのエリアとの接続・掲示クエスト・住民と冒険者の一覧・施設の主は引き継ぎません。どこともつながらないエリアになるので、複製した後に <code>connections</code> で接続先を足してください（確認画面にも出ます）。<span class="badge">v11.1</span>
   NPC の複製では、持ち物のアイテム ID も採番し直します（装備の参照も追従）。<span class="badge">v10.4</span>
-  削除では、その項目を指していた NPC・施設・クエスト・エリア側の参照も整理します。
+  削除では、その項目を指していた NPC・施設・クエスト・エリア側の参照も整理します（NPC を消したときは、ほかの NPC と主人公の好感度の表に残るその人の行も外します。<span class="badge">v11.1</span>）。
+  エリアを複製したときは、入口のノードも写しの同じ位置のノードへ向けます。<span class="badge">v11.1</span>
 </div>
 <div class="note">
   <strong>未生成 NPC について</strong> <span class="badge">v9.1</span><br>
@@ -291,6 +301,7 @@
 <ul>
   <li>追加・削除に合わせて、その NPC の関係（<code>relationship.player.relationship</code>）の「同行中」を付け外しします。ゲームは会話や移動の分岐で、名簿ではなくこの印を見ます（「家族」の印には触りません）。 <span class="badge">v10.6</span></li>
   <li>詳細（スキル・HP・立ち絵）がまだ作られていない NPC や、立ち絵のパスがこの PC に無い NPC を加えるときは確認が出ます。ゲームは会話の直前にだけ詳細を作るため、会話を経ずに加えると戦闘でゲームが止まることがあります。先にゲーム内で一度話しかけてから加えるのが安全です。 <span class="badge">v10.6</span></li>
+  <li>ワールドタブで NPC を足したり消したりしたあとは、このタブを開いたときに追加の候補を作り直します。<span class="badge">v11.1</span></li>
   <li>画面のパーティ欄は 3 枠のため、仲間が 4 人以上いると 4 人目以降は表示されません（会話と戦闘には加わります）。 <span class="badge">v10.6</span></li>
 </ul>
 
@@ -315,10 +326,20 @@
     評判（土地ごとの文・編纂した日・二つ名・その由来）、勢力（名前・種類・見られ方 -100〜100・勢力内での呼び名・理由・勢力どうしの仲 -2〜2・住人の街・勢力・立場・理由）。</li>
   <li>名前・種類のように MOD の別の控え（街に建つ建物・管理人や主の人物）に写しがある項目は、<strong>写しも一緒に直します</strong>（建物の名前・種類、人物の名前・職）。</li>
   <li>段階や「あと何日」は直した値から作り直します。数の欄に数でない値、範囲のある欄（見られ方・仲）に範囲外の値は入りません（MOD が読めなくなるため）。</li>
+  <li>勢力の見られ方か呼び名を直すと、呼び名の段階（<code>title_stage</code>）を今の段階にそろえます（MOD は段階が合っているときだけ呼び名を使うため）。<span class="badge">v11.1</span></li>
   <li>家と施設の「街」は表では直せません（街を変えるには MOD の配置も要るため）。これを含め、表に無い項目は各欄の<strong>「JSON編集...」</strong>で控えを丸ごと編集できます。</li>
   <li><strong>「ファイルを開く」</strong>で、その欄の控えのファイル（<code>state\&lt;MOD&gt;\&lt;ワールド名&gt;×&lt;主人公名&gt;.json</code>）を既定のアプリで開きます。</li>
-  <li>編集した欄には「編集中」と出ます。控えへ書き込むのは<strong>セーブデータを上書き保存したとき</strong>です（保存しないで閉じると、未保存の確認が出ます）。ゲームを終了してから行ってください。</li>
+  <li>編集した欄には「編集中」と出ます（書き込めたら消えます）。控えへ書き込むのは<strong>セーブデータを上書き保存したとき</strong>です（保存しないで閉じると、未保存の確認が出ます）。ゲームを終了してから行ってください。</li>
+  <li>控えへ書くのは、ゲームのセーブの場所（<code>saves\{ワールド名}\savedata.json</code>）へ保存したときだけです。別の名前・別の場所へ保存したときは書かずに知らせます（編集は残るので、あとでスロットへ保存すれば書きます）。<span class="badge">v11.1</span></li>
 </ul>
+<div class="note">
+  <strong>主人公の名前を変えたとき</strong> <span class="badge">v11.1</span><br>
+  MOD の控えはファイル名に主人公の名前を含みます。プレイヤータブで名前を変えて保存すると、控え（家・施設・評判・勢力・装備欄など）を新しい名前へ付け替えるか確認します。付け替えないと、次に開いたとき MOD の記録が見えなくなります。
+</div>
+<div class="note">
+  ワールド名だけの控え（<code>&lt;ワールド名&gt;.json</code>。主人公の名前が無い古い形）は、同じワールドに別の主人公の周回が無いときだけ、その主人公の記録として読みます（ModLoader と同じ決まり）。
+  ModLoader で MOD を切っている（<code>load_order.json</code> の <code>disabled</code>）ときは、その MOD の内容は出しません。<span class="badge">v11.1</span>
+</div>
 <div class="note">
   評判の文と二つ名は、主人公の行いが変わったときに MOD が編み直して上書きすることがあります。
   見られ方が一度 -81 以下まで落ちた勢力（<code>locked</code>）は、数値を上げても会話や出来事では敵対のまま扱われます。
@@ -356,6 +377,7 @@
 <ul>
   <li>「追加」ボタンで新しい対象の行を、「削除」ボタンで選択中の行を削除します。</li>
   <li>新しい対象を追加するときは、対象欄に相手の ID を入力します。</li>
+  <li>好感度・会話回数は整数だけ入ります（全角の数字も読みます）。数でない値や空欄は、知らせて元の値に戻します。生涯ログ・エリア履歴の数の欄も同じです。<span class="badge">v11.1</span></li>
   <li>表の下端のグレーの帯を上下にドラッグすると、表の高さを変えられます。</li>
 </ul>
 
@@ -394,6 +416,20 @@
   アイテム画像は設定の「ゲーム導入先」（<a href="#settings">設定</a>）を基準に各アイテムの <code>image_src</code> から解決します。未設定や画像が見つからない場合はグリッド上に「画像パスが未設定」と警告が出ます（編集は可能）。格子の列数・行数も同じ設定で変更できます。
 
   アイテム編集の画像欄の「参照...」で開く<strong>画像の選択画面</strong>では、選んだ画像が右側に大きく表示されます（ドット絵をぼかさず整数倍で拡大。ファイル名・大きさ・置き場（ゲーム／MOD）も表示）。<span class="badge">v11</span>
+</div>
+<div class="note">
+  <strong>位置の無い品・空きが無いとき</strong> <span class="badge">v11.1</span><br>
+  位置（<code>grid_pos</code>）がまだ無い品（売買の画面をまだ開いていない店の品など）は、ゲームと同じ順に空きマスへ仮に並べ、破線の枠で表示します。棚に入りきらない分は、枠の下の斜線の行に出ます（ゲームの売買の画面には出ない品です）。位置は、ドラッグで動かすまで書きません。
+  所持品に空きが無いときは、追加・インポート・倉庫からの取り出しを止めて知らせます（以前は左上に重ねて置いていました）。
+  倉庫の枠の外（隠れている部分）で離した品は、倉庫には入りません。<br>
+  ゲーム導入先を設定せず ModLoader のフォルダだけを設定していても、MOD の絵の表示・画像一覧での選択・zip への同梱ができます。<br>
+  アイテム編集の説明欄では、Enter で改行できます（ダイアログは閉じません）。
+</div>
+<div class="note">
+  <strong>能力値の名前と大きさ</strong> <span class="badge">v11.1</span><br>
+  新しく作る品と、種別を変えたときに付く能力値（攻撃力・防御力・売価など）は、ワールドの言語の名前で書きます（英語のワールドなら <code>Attack</code>・<code>Sell Price</code>）。種別を変えても、言語の違う名前で入っていた値を引き継ぎます。
+  編集で品の大きさを変えて枠からはみ出す・ほかの品と重なるときは、空いている場所へ置き直します（空きが無ければ知らせます）。
+  入れ替えのドラッグは、入れ替えた後に2つの品が重ならないときだけ行います。
 </div>
 <div class="note">
   グリッド画面の「エクスポート」「インポート」でアイテムを zip として持ち出し／取り込みできます。プレイヤーのインベントリではツール内の倉庫にも一時保管できます（<a href="#itemio">詳細</a>）。<span class="badge">v9</span>
@@ -455,6 +491,10 @@
   <li>アイテムを選び、「個別倉庫へ →」「共有倉庫へ →」でインベントリから倉庫へ保存します。逆向きの「← …から」で倉庫からインベントリへ取り出します。</li>
   <li>Ctrl＋クリックや、2 つの倉庫グリッド間のドラッグでも振り分けられます。</li>
   <li>倉庫の中身は zip としてツールのフォルダ配下に保存され、ツールを閉じても残ります。</li>
+  <li>倉庫から取り出した品は、<strong>ゲームのセーブ（<code>saves\{スロット名}\savedata.json</code>）へ保存したとき</strong>に倉庫から消えます。保存しないで閉じた場合や、ほかの場所へ保存した場合は倉庫に残ります。 <span class="badge">v11.1</span></li>
+  <li>倉庫へ入れた品は、その場で倉庫に保存されます。保存しないで閉じると、インベントリと倉庫の両方に残ります。</li>
+  <li>倉庫は、品が入りきらなくなると行を足します。所持品に空きが無いときは、取り出しを止めて知らせます。<span class="badge">v11.1</span></li>
+  <li>個別倉庫の場所は <code>item\{ワールド名}\{主人公名}\</code> です。主人公の名前を変えた後に開くと、前の名前の倉庫に品があれば、今の名前の倉庫へ移すかを尋ねます（今の名前の倉庫にも品があるときは、移さずに知らせます）。<span class="badge">v11.1</span></li>
 </ul>
 
 <h2 id="skills">12. スキルの編集 <span class="badge">v8</span></h2>
@@ -469,7 +509,7 @@
   <tr><td>属性(element)</td><td>属性。既定値とセーブから抽出した実値から選べ、自由入力もできます。</td></tr>
   <tr><td>種別(skill_type)</td><td>物理／魔法などの種別。</td></tr>
   <tr><td>最大／現在の使用回数</td><td>使用回数の上限と残量。</td></tr>
-  <tr><td>有用度(usefulness)</td><td>有用度の数値。</td></tr>
+  <tr><td>有用度(usefulness)</td><td>有用度の数値。主人公のスキルは常に持ちます。NPC のスキルは元から持っているときだけ欄を出します（ゲームの NPC のスキルには無い項目のため）。<span class="badge">v11.1</span></td></tr>
   <tr><td>説明</td><td>スキルの説明文。</td></tr>
   <tr><td>効果(effects)</td><td>スキルの効果を一覧で追加・編集・削除します。効果の種別（<code>type</code>）に応じて入力欄が切り替わります。</td></tr>
 </table>
@@ -485,21 +525,28 @@
   <tr><td>画像取込み（顔画像）</td><td>任意の画像ファイルを顔画像として取り込みます。</td></tr>
   <tr><td>顔画像指定（顔画像）</td><td>「使用する」立ち絵の上で範囲をドラッグして切り抜き、顔画像にします。</td></tr>
   <tr><td>使用する（立ち絵）</td><td>選んだ立ち絵をゲームが表示する画像に設定します。</td></tr>
-  <tr><td>取込（外部読み込み） <span class="badge">v8</span></td><td>任意の画像を外部の立ち絵枠に取り込みます。取込だけではゲームには反映されず、その枠の「使用する」を押すと表示に反映されます。</td></tr>
+  <tr><td>取込（外部読み込み） <span class="badge">v8</span></td><td>任意の画像を外部の立ち絵枠に取り込みます。取込だけではゲームには反映されず、その枠の「使用する」を押すと表示に反映されます（既にその枠を使用中のときは、取り込んだ絵がそのまま反映されます）。</td></tr>
 </table>
 <div class="note">
   「使用する」はゲームが読み込む <code>reduced_color_image.png</code> を差し替えます。
   元の縮小色画像はバックアップに退避されるので、「立ち絵（縮小色）」の「使用する」を押せば元に戻せます。
+  切り替えた後にゲームや MOD が立ち絵を描き直したときは、描き直した絵を新しい縮小色画像として扱います。 <span class="badge">v11.1</span>
 </div>
 <div class="note">
-  画像フォルダ（<code>characters\{名前}\</code>）は、ゲームと同じ規則で名前から決めます。名前にパスで使えない文字（<code>&lt; &gt; : " / \ | ? *</code>）が入っているときは全角に置き換えたフォルダを指します。 <span class="badge">v10.6</span>
+  画像の操作は<strong>その場でファイルに反映され</strong>、セーブデータを保存せずに閉じても元に戻りません。
+  上書きする前の画像は、exe と同じ場所の <code>image_backup\{ワールド名}\{キャラ名}\</code> に残ります。戻すときは、ファイル名の先頭の日時を外してキャラの画像フォルダへ上書きコピーしてください。 <span class="badge">v11.1</span>
+</div>
+<div class="note">
+  画像フォルダ（<code>characters\{名前}\</code>）は、ゲームと同じ規則で名前から決めます。名前にパスで使えない文字（<code>&lt; &gt; : " / \ | ? *</code>）が入っているときは全角に置き換えたフォルダを指します。 <span class="badge">v10.6</span><br>
+  画像フォルダがまだ無い人物では、顔画像取込み・立ち絵画像取込みのときにフォルダを作ります。顔画像指定・使用する・画像フォルダを開くは、フォルダが無いことを知らせます。 <span class="badge">v11.1</span>
 </div>
 <h3>立ち絵のパスを張り替え <span class="badge">v10.6</span></h3>
 <p>
   <code>image_src</code> には画像を作った PC の絶対パスが入っています。別の PC で作られた世界を持ってくると、他人のユーザーフォルダを指したまま画像が見つからず、パーティ欄の顔が白い枠になるなどします。
   ゲーム自身は、その人物に話しかけたときにしか直しません。
   <strong>ツール → 立ち絵のパスを張り替え</strong> で、全 NPC とプレイヤーのパスを手元の <code>worlds</code> フォルダの画像へまとめて張り替えます（保存すると反映されます）。
-  手元に画像が見つからないパスはそのまま残します。
+  手元に画像が見つからないパスはそのまま残します。<br>
+  探す順は、開いているワールドのフォルダ（<code>\worlds\{ワールド名}\</code> より後ろを繋いだ所）→ 開いているワールドの <code>characters\{名前}\</code> の同じファイル名 → パスに書かれた元のワールド名のフォルダです。<span class="badge">v11.1</span>
 </p>
 
 <h2 id="worldgen">14. ワールド生成 <span class="badge">v10</span></h2>
@@ -508,8 +555,8 @@
 </p>
 <table>
   <tr><th>項目</th><th>説明</th></tr>
-  <tr><td>名前</td><td>ワールド名。空欄なら名前プールからランダムに決まります。</td></tr>
-  <tr><td>シード</td><td>生成の乱数シード。同じシード・同じ設定なら同じワールドが再現されます。🎲 ボタンでランダムに振り直せます。</td></tr>
+  <tr><td>名前</td><td>ワールド名。空欄なら名前プールからランダムに決まり、決まった名前が欄に薄い文字で表示されます（欄には書き込みません）。<span class="badge">v11.1</span></td></tr>
+  <tr><td>シード</td><td>生成の乱数シード。同じシード・同じ設定なら同じワールドが再現されます（名前を入れても、名前以外は同じワールドになります。<span class="badge">v11.1</span>）。🎲 ボタンでランダムに振り直せます。</td></tr>
   <tr><td>集落数</td><td>生成する集落の数（既定 9）。</td></tr>
 </table>
 <ol>
@@ -520,20 +567,43 @@
   <strong>集落数は 9 を推奨します。</strong>ゲーム側は集落 9 個のワールドを前提としており、9 以外にするとゲームがクラッシュして読み込めない恐れがあります（9 以外を指定すると生成前に警告が出ます）。
 </div>
 <div class="note">
+  <strong>生成される中身</strong> <span class="badge">v11.1</span><br>
+  <ul>
+    <li>街ごとの初期依頼3件の難易度は、ゲームと同じく街ごとの範囲から重ならないように選びます（集落 9 なら最初の街は 1〜5、最も遠い街は 67〜76。それ以外の集落数では、開始集落からの距離で決まる難易度の前後）。2件目と3件目の依頼には中ボスが加わります。</li>
+    <li>依頼の舞台の名前と場所は、行き先のダンジョンの名前と施設名に合わせます。ダンジョンの先頭には「{ダンジョン名} - 入口」の施設を置きます（ゲームが作るダンジョンと同じ形）。</li>
+    <li>敵が落とす品の価値（<code>value</code>）は、依頼の難易度の前後に付け直します。</li>
+    <li>ストーリー依頼はゲームの世界と同じ 5 件（難易度 14・28・42・56・70）で、難易度の近い街に置きます。</li>
+    <li>1つのワールドの中で、NPC と施設（ダンジョンの場所を除く）の名前は重なりません（立ち絵と背景の画像は名前のフォルダに置かれるため、同じ名前だと別の人・施設が同じ絵になります）。候補を使い切ったときは、NPC には二つ名を、施設には町の名前を付けて区別します。</li>
+    <li>NPC の外見の語（<code>look</code>）は、髪・目・服を1語ずつ性別に合うものから選び、その他の特徴を2語加えます。</li>
+  </ul>
+</div>
+<div class="note">
   生成に使う名前プール（ワールド名・エリア名・NPC 名・施設名など）は、exe と同じ場所の <code>namelist</code> フォルダの JSON を書き換えると再ビルドなしでカスタマイズできます。
   上書きはカテゴリ（キー）単位で、書かなかったカテゴリには内蔵の名前プールがそのまま使われます。<span class="badge">v10.3</span>
+  名前が空のカテゴリも、書かなかったものとして内蔵の名前を使います。敵（<code>enemies.json</code>）は通常敵・中ボス・ボスの種別ごとに補います。<span class="badge">v11.1</span><br>
+  <code>facilities.json</code> で宿・雑貨屋・専門店・鍛冶屋の名前を足すときは、<code>tier</code>（<code>cheap</code>・<code>mid</code>・<code>high</code>）を書くとその等級だけを置き換えます。<code>tier</code> を書かなければ、その種類の内蔵の名前を等級ごとすべて置き換えます。<span class="badge">v11.1</span><br>
+  <code>npc.json</code> の外見の語は <code>look_hair_male</code>・<code>look_hair_female</code>・<code>look_eyes</code>・<code>look_clothes_male</code>・<code>look_clothes_female</code>・<code>look_features</code> です（以前の <code>look_tags</code> は使いません）。<span class="badge">v11.1</span>
 </div>
 
 <h2 id="quest">15. クエスト作成</h2>
 <p>
-  <strong>ツール → クエスト作成（テンプレから）</strong> から開く合成ビルダーです。文章類（タイトル・依頼主名・依頼概要・発言、ダンジョン名・描写・場所）は自由入力でき、各欄の「テンプレ」で保存済みテンプレ（<code>templates/quests/</code>）の値を流用、「テンプレ一括読込」で各欄へまとめて流し込めます。
+  <strong>ツール → クエスト作成（テンプレから）</strong> から開く合成ビルダーです。文章類（タイトル・依頼主名・依頼概要・依頼主の心情（ゲーム内には表示されません）、ダンジョン名・描写・場所）は自由入力でき、各欄の「テンプレ」で保存済みテンプレ（<code>templates/quests/</code>）の値を流用、「テンプレ一括読込」で各欄へまとめて流し込めます。
 </p>
 <p>
   敵（enemies）・ボス・戦闘イベントは部品ライブラリ（<code>templates/{enemies,bosses,events}</code>）から選んで追加し、各要素は「JSON編集」や専用の編集ダイアログで微調整します。「作成」でダンジョン（area）が生成され、クエストとして選んだ発注拠点に紐付きます。</p>
 <p>
   敵・ボスはその場で新規作成することもできます <span class="badge">v10.1</span>。名前・能力・スキル・ドロップなどを構造化フォームで入力して追加でき、作成したものは部品ライブラリにも保存されるので次回以降も選べます。
-  同じ編集はワールドタブで <code>quests</code> / <code>story_quests</code> を選んだときの enemies / boss / events パネルからも行えます。
+  同じ編集はワールドタブで <code>quests</code> / <code>story_quests</code> を選んだときの enemies / boss / events パネルからも行えます。<br>
+  ワールドタブで <code>quests</code> / <code>story_quests</code> を選ぶと、舞台（ダンジョン名・舞台の描写・場所（「,」「、」「，」で区切る）・雰囲気）も専用の欄で直せ、発注拠点は町・村・都市の一覧から選べます。題名・依頼主名・依頼概要・依頼主の心情と、舞台の名前・描写・場所の右の「テンプレ」で、<code>templates\quests</code> のテンプレの値を流し込めます。<span class="badge">v11.1</span>
+  舞台を直しても、行き先のエリア（<code>quest_area_id</code>）の名前・場所・BGM は変わりません（エリアの方で直してください）。舞台がまだ無い（<code>null</code> の）ストーリークエストは「JSON編集...」で直します。発注拠点を変えても、拠点エリアの <code>quests</code> の一覧は書き換えません。
 </p>
+<ul>
+  <li>ダンジョンの場所の欄は「,」「、」「，」のどれで区切っても構いません。入口の名前（「〜 - 入口」）はワールドの言語で付けます。<span class="badge">v11.1</span></li>
+  <li>BGM の候補は、テンプレのダンジョンの曲と内蔵の <code>namelist\dungeons.json</code> の曲から、雰囲気に合うものを出します（合う曲が無いときは知っている曲をすべて候補にします）。BGM を空のまま作成するときは確認が出ます。<span class="badge">v11.1</span></li>
+  <li>BGM は雰囲気を変えると候補の先頭に入れ替わります。手で選んだ・打った BGM は、雰囲気を変えても残します（欄を空にすると自動に戻ります）。<span class="badge">v11.1</span></li>
+  <li>部品ライブラリから入れる敵・ボスのスキルからは、残り回数（<code>current_uses</code>）を外します（戦った後の敵から写した部品が、使い切った状態で出てこないように）。敵の編集でスキルの上限回数を変えたときは、残り回数も新しい上限にそろえます。<span class="badge">v11.1</span></li>
+  <li>ドロップ品の価値（<code>value</code>）は空欄にできます（空ならゲームが依頼の難易度などから決めます）。詳細分類（<code>sub_type</code>）は空のままでは OK できず、分類の候補に無い値なら確認します（ゲームが品を作るときに落ちることがあるため）。<span class="badge">v11.1</span></li>
+</ul>
 <div class="note">
   部品・文章テンプレは<strong>ツール → クエストをテンプレ化</strong>で既存のワールド／セーブから <code>templates/</code> へ書き出せます（出力先はダイアログに表示）。
 </div>
@@ -548,10 +618,13 @@
 </p>
 <h3>エクスポート</h3>
 <p>
-  ワールドタブで NPC を選び、画像パネル付近の「エクスポート」を押します。NPC の JSON と <code>characters/{名前}/</code> の画像が zip にまとまり、exe と同じ場所の <code>npc\{ワールド名}\</code> へ保存されます（同名は <code>名前(2).zip</code> のように自動別名）。
+  ワールドタブで NPC を選び、画像パネル付近の「エクスポート」を押すと、<strong>NPCエクスポート（zip）</strong>と<strong>プリセットとして出力</strong>を選ぶメニューが出ます（ツリーの右クリックからも同じ）。<span class="badge">v11.1</span><br>
+  zip を選ぶと、NPC の JSON と <code>characters/{名前}/</code> の画像が zip にまとまり、exe と同じ場所の <code>npc\{ワールド名}\</code> へ保存されます（同名は <code>名前(2).zip</code> のように自動別名）。
+  名前の画像フォルダが無いときは、<code>image_src</code> が指す画像を探して入れます。画像が1枚も入らなかったときは知らせます。<span class="badge">v11.1</span>
 </p>
 <div class="note">
   設定の「ワールド毎にフォルダを分けて出力する」をオフにすると、ワールドを区別せず <code>npc\ALL\</code> へまとめて出力します（<a href="#settings">設定</a>）。<span class="badge">v9</span>
+  この設定は施設のエクスポート（<code>facility\ALL\</code>）にも効きます。
 </div>
 <h3>インポート</h3>
 <p>
@@ -562,18 +635,24 @@
   <tr><td>ワールド <span class="badge">v9</span></td><td>左上のプルダウンで <code>npc\</code> 配下のワールドを選びます。下の一覧がそのワールドの NPC に切り替わります。前回開いたワールドは次回も自動で選ばれます。</td></tr>
   <tr><td>NPC 一覧</td><td>選んだワールドの NPC が並びます。選ぶと右にプレビュー（顔画像＋要約）が表示されます。</td></tr>
   <tr><td>配置先</td><td>取り込む先の area と拠点（facility）を選びます（ダンジョンは選べません）。</td></tr>
-  <tr><td>登録先</td><td>住人（resident）か冒険者（adventurer）かを選びます。area の <code>resident_npcs</code> / <code>adventurer_npcs</code> に登録されます。</td></tr>
-  <tr><td>名前の重複</td><td>取り込む NPC の名前が既存と重複する場合の扱い（リネームなど）を指定します。</td></tr>
+  <tr><td>登録先</td><td>「冒険者として登録」にチェックを入れると、配置エリアの冒険者の一覧（<code>adventurer_npcs</code>）に載せます。外すと、どの一覧にも載せずに配置先の施設に置きます（住人の一覧 <code>resident_npcs</code> はゲームが使っていないため選べません）。</td></tr>
+  <tr><td>引き継ぎ</td><td><code>relationship</code>（関係・好感度）と <code>life_log</code>（生涯ログ）を取り込む NPC から引き継ぐかを選びます。外すと初期値で取り込みます。</td></tr>
+  <tr><td>名前の重複</td><td>取り込む NPC の名前が既存と重複する場合の扱いを選びます。<strong>取込NPCをリネーム</strong>（取り込む側の名前を変える）・<strong>既存NPCをリネーム</strong>（今いる人の名前と画像フォルダを変える）・<strong>既存NPCを上書き</strong>（今いる人の中身を取り込むデータで置き換える。id はそのまま）。主人公と同じ名前のときは、取り込む側のリネームだけ選べます。</td></tr>
 </table>
+<div class="note">
+  画像の書き込みと、既存 NPC の画像フォルダの改名は、<strong>インポートを押した時点で行われ</strong>、セーブデータを保存せずに閉じても元に戻りません。
+  上書きした画像は <code>image_backup\</code> に残ります（<a href="#image">詳細</a>）。途中で失敗したときは、画像もデータも元に戻します。 <span class="badge">v11.1</span>
+</div>
 <div class="note">
   取り込み時に <code>id</code> は自動採番され、配置先に合わせて <code>current_area</code> / <code>current_location</code> / <code>initial_location</code> が設定されます。
   画像は <code>characters/{名前}/</code> へ展開されます。
   <span class="badge">v10.3</span> ゲーム側の採番と衝突しない <code>id</code> を割り当て、プロフィール等が空のときは既定値で補います（空のままだとゲームが無限ロードになることがあるため）。
+  <span class="badge">v11.1</span> 上書きする人がいま仲間なら、居場所は今のままにし、「同行中」の印も残します。見た目の説明（<code>look_description</code>）が空のときも既定の文で補います。<br>
   <span class="badge">v10.4</span> 持ち物のアイテム ID も取り込み先のセーブで採番し直します（装備の参照も追従。元ワールドの ID のままだと既存キャラの持ち物と衝突するため）。
 </div>
 <div class="note">
   <strong>zip の取り込みについて</strong> <span class="badge">v10.3</span><br>
-  配布された NPC・施設・アイテムの zip を取り込むときは、パッケージ外へ書き出そうとする不正なパスや極端に大きいエントリを取り込まないようにしています。とはいえ、出所の分からない zip は取り込まないでください。
+  配布された NPC・施設・アイテムの zip を取り込むときは、パッケージ外へ書き出そうとする不正なパスや、極端に大きいエントリ（画像と本体の JSON（<code>npc.json</code>・<code>facility.json</code>・<code>item.json</code>）で、1つ 32MB を超えるもの）を取り込まないようにしています。とはいえ、出所の分からない zip は取り込まないでください。
 </div>
 
 <h2 id="facilityio">17. 施設のエクスポート／インポート <span class="badge">v10.1</span></h2>
@@ -597,19 +676,21 @@
   <tr><td>施設名</td><td>取り込む施設の名前を指定します。</td></tr>
 </table>
 <div class="note">
-  取り込み時、施設の <code>id</code> は自動採番されます。エクスポートでは接続（<code>connections</code>）は保持されず、インポート時に選んだ接続先施設と双方向に張り直されます（<code>owner</code> も初期化）。背景画像は選んだワールドのキャラ／背景フォルダへ展開されます（ワールドフォルダが特定できない場合、背景画像はコピーされません）。
+  取り込み時、施設の <code>id</code> は自動採番されます。エクスポートでは接続（<code>connections</code>）は保持されず、インポート時に選んだ接続先施設と双方向に張り直されます（<code>owner</code> も初期化）。背景画像は、いま開いているファイルのワールドの <code>backgrounds\{施設名}\</code> へ、インポートを押した時点で書き込みます（保存を待ちません）。
+  同じ名前の施設の背景が既にあるときは既存の画像を残すため、取り込んだ施設にはその背景が表示されます。別の背景にしたいときは、施設名を変えて取り込んでください。ワールドフォルダが特定できない場合、背景画像はコピーされません。
 </div>
 
 <h2 id="player2npc">18. プレイヤーを NPC 化 <span class="badge">v7</span></h2>
 <p>
-  <strong>ツール → プレイヤーをNPCに</strong> から、プレイヤー（<code>player_data</code>）を NPC オブジェクトへ変換します。
+  <strong>ツール → プレイヤーをNPCとして出力</strong> から、プレイヤー（<code>player_data</code>）を NPC オブジェクトへ変換します。
   名前・年齢・性格・スキル・インベントリ・画像などはそのまま流用され、能力値は整数へ自動換算されます。
 </p>
 <ul>
   <li>職業・現在地（area／拠点）・HP・口調・弱点などを指定できます。</li>
-  <li>好感度（relationship）と config は既定値が入り、必要なら「JSON編集」で調整します。</li>
+  <li>好感度（relationship）と config は既定値が入り、必要なら「JSON編集」で調整します。config はゲームが作る NPC と同じ形（詳細生成済み・難易度は経験レベル）にします。<span class="badge">v11.1</span></li>
   <li>「NPCとして追加」で現在のワールドの <code>npcs</code> に加える／「NPCパッケージとして書き出す」で zip エクスポートできます（インポートと同じ形式）。</li>
-  <li>「NPCとして追加」で加えるときは、持ち物のアイテム ID を採番し直します（装備の参照も追従。プレイヤーと同じ ID がセーブ内に二重に残らないようにするため）。<span class="badge">v10.4</span></li>
+  <li>「NPCとして追加」で加えるときは、持ち物のアイテム ID を採番し直します（プレイヤーと同じ ID がセーブ内に二重に残らないようにするため）。装備（<code>equipments</code>）と生涯ログはほかの NPC と同じく空で作ります。<span class="badge">v10.4</span></li>
+  <li>装備枠追加 MOD（<code>333_equipment_slots</code>）で装備中だった品は、所持品の空きへ置き直します（装備欄の座標のままだとほかの品と重なるため）。空きが足りない品は元の位置のまま残ります。NPC のエクスポートでも同じです。<span class="badge">v11.1</span></li>
 </ul>
 <div class="warn">
   リバースエンジニアリングに基づく変換のため、完全な互換は保証されません。
@@ -621,6 +702,9 @@
   <strong>ツール → プレイヤーをプリセット化</strong> から、プレイヤー（<code>player_data</code>）を
   ゲームのキャラ作成画面で選べるキャラクタープリセットに変換して書き出します。
   育てたキャラを別のワールドで最初から使いたいときなどに使います。
+</p>
+<p>
+  NPC もプリセットにできます。ワールドタブで NPC を選んで「エクスポート」を押し、<strong>プリセットとして出力</strong>を選びます（能力値は NPC の <code>ability_scores</code> から換算します）。<span class="badge">v11.1</span>
 </p>
 <ul>
   <li>名前・プロフィール・外見・区分・年齢・スキル・特性はそのまま引き継ぎます（スキルの使用回数は最大値に戻ります）。</li>
@@ -661,7 +745,7 @@
 </div>
 <div class="warn">
   ゲームは保存のたびに <code>world_data.json</code> も書きます。<strong>ゲームを終了してから</strong>実行してください。<br>
-  自動バックアップが ON なら、書き込む前の <code>world_data.json</code> の控えが残ります（控えが取れなかったときは、書き込む前に続けるかを確認します）。OFF のときは、実行前に自分でバックアップを取ってください。
+  自動バックアップが ON なら、書き込む前の <code>world_data.json</code> の控えが残ります。savedata.json を開いているとき（相方の world_data.json へその場で書くとき）は、控えが取れなければ書き込む前に続けるかを確認します。world_data.json を直接開いているときは上書き保存で書き込み、控えはふだんの保存と同じく、取れなければ知らせて保存を続けます。OFF のときは、実行前に自分でバックアップを取ってください。
 </div>
 
 <h3 id="worldfix">ワールドデータの修正 <span class="badge">v11.1</span></h3>
@@ -703,6 +787,9 @@
   <li>開いてから消したエリア・ノード・施設・NPC は world_data.json からも消し、参照を整理します。</li>
   <li><code>index</code>（採番カウンタ）は両ファイルで大きい方に揃えます（片方だけ遅れると、ゲームが別のものへ同じ ID を振ることがあります）。</li>
   <li>2 つのファイルを同じ内容にはしません。ゲームが依頼で作ったダンジョンなど、savedata.json にだけあるのが正常なレコードもあるためです。<code>player_data</code>・<code>game_variables</code>・クエスト・<code>world_data</code>（名前や経過日数）は触りません。</li>
+  <li>同期するのは、ゲームのセーブの場所（<code>saves\{ワールド名}\savedata.json</code>）へ保存したときだけです。別の名前・別の場所へ保存したときは写さず、一度だけ知らせます（MOD の控えも書きません）。<span class="badge">v11.1</span></li>
+  <li>開いてから足したのに、world_data.json に同じ番号の別のものがあるときは、写さずに知らせます。<span class="badge">v11.1</span></li>
+  <li>world_data.json へ書けなかったときは、ステータス欄に「同期は失敗」と出ます。次に保存したときにもう一度写します。<span class="badge">v11.1</span></li>
   <li>world_data.json は保存のたびにディスクから読み直し、savedata.json と同じ手順（自動バックアップ → 一時ファイル経由の置き換え）で書き戻します。world_data.json が見つからないときは警告を出し、同期しません。</li>
 </ul>
 <h3>採番カウンタ（index）の点検 <span class="badge">v10.6</span></h3>
@@ -710,7 +797,8 @@
   ファイルを開いたとき、<code>index</code>（area / node / facility / npc / quest / item の採番カウンタ）がデータ内に実在する ID に追いついているかを点検します。
   遅れていると、ゲームは次に作るエリア・施設・NPC などに既存と同じ ID を振り、既存のレコードを上書きします（新しい町の店主が既存の NPC を潰すなど）。
   遅れが見つかったときは一覧を表示し、了承すると「実在の最大 ID + 1」へ進めます（保存すると反映され、world_data.json 側の index も揃います）。
-  v10.4 以前のエディタや MOD で足したレコードがあると、この状態になっていることがあります。
+  v10.4 以前のエディタや MOD で足したレコードがあると、この状態になっていることがあります。<br>
+  world_data.json の <code>index</code> がセーブデータより進んでいるとき（savedata.json だけを古い控えへ戻したときなど）も、セーブデータの index をそろえるか確認します。そろえないまま作ったものは world_data.json に写せません。<span class="badge">v11.1</span><br>
   <code>facility</code> だけが遅れているときは、遊んでいる途中で依頼のダンジョンができても index が進まないゲーム本体の不具合によるもので、進めても次のダンジョンでまた遅れます。
 </p>
 <h3>ワールドデータと突き合わせ（ツールメニュー）</h3>
@@ -718,6 +806,7 @@
   <strong>ツール → ワールドデータと突き合わせ</strong> で、savedata.json にあって world_data.json に無いレコードを一覧にし、チェックしたものを写します
   （v10.4 以前に足したものなど、既に片方にしか無くなっているセーブの手当て用）。
   ゲームが依頼で作ったダンジョン（<code>size</code> が <code>dungeon</code> で <code>dungeon_location</code> 施設を持つもの）は既定でチェックを外しています。
+  NPC は、world_data.json 側の施設の主・住民・冒険者の一覧から指されている人だけ既定でチェックします（遊びの中で増えた人は savedata.json にだけあるのが正常なため）。写した NPC からは「同行中」の印を外します。<span class="badge">v11.1</span>
   書き込みは即時です。<code>index</code> がセーブ側でも変わった場合は、続けてセーブデータを保存してください。
 </p>
 <div class="warn">
@@ -730,8 +819,9 @@
   これはゲーム側の既知のバグで、このログが際限なく肥大化しセーブが重くなる問題への緩和策です（ゲーム本体の修正までの一時対応）。
 </p>
 <ul>
-  <li><code>quest_event_log</code> は「〈プレイヤーの入力〉」で始まる区切りが連なった 1 本の文字列です。区切り単位（プレイヤーの入力から次の入力の直前まで）を 1 ターンと数え、最新の数ターンだけを残してそれより古い内容を削除します。</li>
-  <li>実行前に確認ダイアログが表示され、処理後は削除したターン数が表示されます。</li>
+  <li><code>quest_event_log</code> は「〈プレイヤーの入力〉」で始まる区切りが連なった 1 本の文字列です。区切り単位（プレイヤーの入力から次の入力の直前まで）を 1 件と数え、最新の 3 件だけを残してそれより古い内容を削除します。</li>
+  <li>区切りの語はワールドの言語で書かれています（英語のワールドなら「〈Player input〉」）。ワールドの言語 → 日本語 → ほかの言語の順に探します。区切りが見つからないときは、何も変えずに知らせます。<span class="badge">v11.1</span></li>
+  <li>実行前に確認ダイアログが表示され、処理後は削除した件数が表示されます。</li>
 </ul>
 <div class="warn">
   この操作は<strong>元に戻せません</strong>（保存するまではファイルには反映されません）。実行前に必ずバックアップを取ってください。
@@ -757,11 +847,13 @@
   自動バックアップが ON（既定）のとき、上書き保存の直前に元のファイルを zip で退避します。
   保存先は既定でセーブと同じ場所の <code>backups\</code>（変更可）。
   ファイル名は <code>{キャラ名}_{スロット名}_savedata_日時.zip</code> です（スロット名は v10.3 で追加。複数のワールドを同じフォルダへ退避しても、古い世代の自動削除が混ざりません）。<span class="badge">v10.3</span>
+  <code>savedata.json</code>・<code>world_data.json</code> 以外の名前のファイルは、元のファイル名も入れて別の系列にします。 <span class="badge">v11.1</span><br>
+  <code>world_data.json</code> の控え（クリーンアップ・ワールドデータの修正・保存時の同期で書く前のもの）は、既定で <code>worlds\{ワールド名}\backups\</code> に <code>{スロット名}_world_data_日時.zip</code> の名前でできます（以前の版の名前は <code>unknown_{スロット名}_savedata_日時.zip</code>。古い世代の自動削除では同じ系列として扱います）。保存先フォルダを指定しているときは、どちらの控えもそこに入ります。<span class="badge">v11.1</span>
 </p>
 <table>
   <tr><th>項目</th><th>説明</th></tr>
   <tr><td>自動バックアップ</td><td>上書き保存時に旧ファイルを退避するか。</td></tr>
-  <tr><td>保存先フォルダ</td><td>空ならセーブと同じ場所の <code>backups\</code>。任意の場所を指定できます。</td></tr>
+  <tr><td>保存先フォルダ</td><td>空ならセーブと同じ場所の <code>backups\</code>（world_data.json の控えは world_data.json と同じ場所の <code>backups\</code>）。任意の場所を指定できます。</td></tr>
   <tr><td>古い世代の自動削除</td><td>ON のとき、同じ系列の新しい順に指定件数だけ残し、超過分を削除します（既定オフ）。</td></tr>
 </table>
 <div class="note">
@@ -790,9 +882,12 @@
   「NPC画像を読み込まない」を ON にすると、NPC の顔画像・立ち絵（およびプレイヤーのキャラ画像）を読み込まなくなり、画像欄には「読み込みスキップ中」と表示されます。画像が多いワールドで切り替え・表示の動作を軽くしたいときに使います（画像そのものは削除されません）。
 </p>
 
-<h3>その他（ウィンドウ）</h3>
+<h3>ウィンドウ（設定 → 全般設定）</h3>
 <p>
-  ウィンドウサイズを前回のサイズで起動するか固定サイズで起動するかを選べます。起動位置の記憶も指定できます。
+  <strong>設定 → 全般設定</strong> では、表示（ウィンドウ・NPC 画像の読み込みスキップ）・ゲーム導入先・インベントリ・NPC エクスポートをまとめて設定します。<span class="badge">v11.1</span><br>
+  ウィンドウサイズを前回のサイズで起動するか固定サイズで起動するかを選べます。起動位置の記憶も指定できます（2台目のモニターの位置も戻します。外したモニターなら最寄りのモニターに収めます）。設定の OK でウィンドウの大きさは変わりません。<span class="badge">v11.1</span><br>
+  インベントリの列数・行数と NPC 画像の読み込みスキップは、OK を押すと開いている画面にも反映されます。<span class="badge">v11.1</span><br>
+  エディタを2つ開いていても、片方で変えた設定は、もう片方を閉じても戻りません。<span class="badge">v11.1</span>
 </p>
 
 <h2 id="files">24. データの保存場所</h2>
@@ -805,7 +900,7 @@
   <tr><td>キャラクタープリセット <span class="badge">v10</span></td><td><code>%LocalAppData%\Darmabeko\Instantale\characters\{名前}\</code>（<a href="#player2preset">プレイヤーをプリセット化</a>の出力先）</td></tr>
 </table>
 <div class="note">
-  ツール側のファイル（設定 <code>setting\</code>・言語 <code>lang\</code>・名前プール <code>namelist\</code>・NPC <code>npc\</code>・施設 <code>facility\</code>・アイテム倉庫 <code>item\</code>・テンプレ <code>templates\</code>）は、すべて exe と同じ場所に作られます（ポータブル）。
+  ツール側のファイル（設定 <code>setting\</code>・言語 <code>lang\</code>・名前プール <code>namelist\</code>・NPC <code>npc\</code>・施設 <code>facility\</code>・アイテム倉庫 <code>item\</code>・テンプレ <code>templates\</code>・上書き前の画像 <code>image_backup\</code>）は、すべて exe と同じ場所に作られます（ポータブル）。
 </div>
 <p class="sub" style="color:var(--muted)">
   ※ <code>%AppData%</code> はエクスプローラーのアドレス欄にそのまま入力すると開けます。

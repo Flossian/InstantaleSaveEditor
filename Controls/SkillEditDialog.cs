@@ -22,9 +22,16 @@ namespace InstantaleSaveEditor
         private readonly TextBox _desc = new() { Multiline = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill };
         private readonly ListBox _effList = new() { Dock = DockStyle.Fill };
 
+        // 元の element が null だったか（欄が空のまま OK したら null に戻す。ゲームの「逃げる」系は null で持つ）。
+        private readonly bool _elementWasNull;
+        // usefulness（有用度）を書くか。false のときは欄を出さず、項目にも触らない。
+        private readonly bool _withUsefulness;
+
         public JsonObject ResultNode { get; private set; }   // OK 時の確定スキル
 
-        public SkillEditDialog(string title, JsonObject src)
+        // withUsefulness: usefulness を書くか（SkillListPanel.UsesUsefulness が決める）。
+        // null なら従来どおり「元のスキルが持つ場合だけ」。
+        public SkillEditDialog(string title, JsonObject src, bool? withUsefulness = null)
         {
             Text = title; Width = 560; Height = 620; StartPosition = FormStartPosition.CenterParent; MinimizeBox = false; MaximizeBox = false;
 
@@ -32,6 +39,8 @@ namespace InstantaleSaveEditor
             _sk = src != null ? (JsonObject)src.DeepClone() : new JsonObject();
             _effects = _sk["effects"] as JsonArray ?? new JsonArray();
             _sk.Remove("effects");
+            _elementWasNull = _sk.TryGetPropertyValue("element", out var el) && el == null;
+            _withUsefulness = withUsefulness ?? _sk.ContainsKey("usefulness");
 
             // 候補は既定＋セーブから抽出した実値（SkillOptions）。編集可コンボなので未知値も保持できる。
             _element.Items.AddRange(SkillOptions.Get("element"));
@@ -57,7 +66,8 @@ namespace InstantaleSaveEditor
             AddRow(grid, ref row, I18n.T("skill.field.type"), _type);
             AddRow(grid, ref row, I18n.T("skill.field.maxUses"), _maxUses);
             AddRow(grid, ref row, I18n.T("skill.field.currentUses"), _curUses);
-            AddRow(grid, ref row, I18n.T("skill.field.usefulness"), _useful);
+            // 有用度を書かない相手（NPC のスキル）には欄を出さない（入れた値が黙って捨てられるのを避ける）。
+            if (_withUsefulness) AddRow(grid, ref row, I18n.T("skill.field.usefulness"), _useful);
 
             // 説明（複数行）と効果一覧は2列ぶち抜き。効果一覧の行を伸縮させる。
             FullRow(grid, ref row, I18n.T("skill.field.description"), _desc, 90);
@@ -90,16 +100,18 @@ namespace InstantaleSaveEditor
             {
                 if (!TryInt(_maxUses, "skill.field.maxUses", out long mx)) return;
                 if (!TryInt(_curUses, "skill.field.currentUses", out long cu)) return;
-                if (!TryInt(_useful, "skill.field.usefulness", out long us)) return;
+                long us = 0;
+                if (_withUsefulness && !TryInt(_useful, "skill.field.usefulness", out us)) return;
                 _sk["name"] = _name.Text;
                 _sk["description"] = LineEnds.FromBox(_desc.Text);
                 _sk["max_uses"] = mx;
                 _sk["current_uses"] = cu;
-                _sk["element"] = _element.Text;
+                // 元が null で欄が空のままなら null に戻す（空文字はゲームが作らない形）。
+                _sk["element"] = _elementWasNull && string.IsNullOrEmpty(_element.Text) ? null : _element.Text;
                 _sk["skill_type"] = _type.Text;
                 // usefulness は player_data のスキルにしか無い（実データの NPC スキル 458 件は
-                // 全て未所持）。無い相手に足すと実データに無い形になるため、元からある場合だけ書く。
-                if (_sk.ContainsKey("usefulness")) _sk["usefulness"] = us;
+                // 全て未所持）。書くかどうかは _withUsefulness（呼び出し側が持ち主から決める）。
+                if (_withUsefulness) _sk["usefulness"] = us;
                 _sk["effects"] = _effects;   // 切り離していた配列を付け直す
                 ResultNode = _sk;
                 DialogResult = DialogResult.OK; Close();
@@ -174,6 +186,10 @@ namespace InstantaleSaveEditor
         // power（威力）欄を持つ type。escape_from_battle も power を持つ（実データに準拠）。
         private static readonly string[] PowerTypes = { "instant_damage", "instant_heal", "buff", "debuff", "escape_from_battle" };
 
+        // 敵（クエストの敵・ボス）のスキルの効果か。敵は対象に single_opponent / all_opponents を使う
+        //（実データの敵の効果 1614 件中 1317 件）。主人公・NPC のスキルでは一度も使われない。
+        private static readonly string[] EnemyTargets = { "single_opponent", "all_opponents" };
+        private readonly bool _forEnemy;
         private readonly JsonObject _ef;
         private readonly JsonArray _perTurn;             // text_status の effects_per_turn（複製）
         private readonly ComboBox _type = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -190,10 +206,11 @@ namespace InstantaleSaveEditor
 
         public JsonObject ResultNode { get; private set; }
 
-        public EffectEditDialog(string title, JsonObject src)
+        public EffectEditDialog(string title, JsonObject src, bool forEnemy = false)
         {
+            _forEnemy = forEnemy;
             Text = title; Width = 520; Height = 600; StartPosition = FormStartPosition.CenterParent; MinimizeBox = false; MaximizeBox = false;
-            _ef = src != null ? (JsonObject)src.DeepClone() : new JsonObject { ["type"] = "instant_damage", ["target_type"] = "all_opponents", ["power"] = "normal" };
+            _ef = src != null ? (JsonObject)src.DeepClone() : new JsonObject { ["type"] = "instant_damage", ["target_type"] = forEnemy ? "all_opponents" : "single_enemy", ["power"] = "normal" };
             // _ef から切り離して保持する（OK 時に別オブジェクトへ付け替えるため、親を持たせない）。
             _perTurn = _ef["effects_per_turn"] as JsonArray ?? new JsonArray();
             _ef.Remove("effects_per_turn");
@@ -201,7 +218,7 @@ namespace InstantaleSaveEditor
             // 候補は既定＋セーブから抽出した実値（SkillOptions）。
             _type.Items.AddRange(SkillOptions.Get("effect.type"));
             EnsureItem(_type, J.Str(_ef, "type", "instant_damage"));
-            _target.Items.AddRange(SkillOptions.Get("target_type"));
+            _target.Items.AddRange((forEnemy ? EnemyTargets.Concat(SkillOptions.Get("target_type")).Distinct() : SkillOptions.Get("target_type")).ToArray());
             _power.Items.AddRange(SkillOptions.Get("power"));
             _attr.Items.AddRange(SkillOptions.Get("attribute_type"));
 
@@ -333,13 +350,13 @@ namespace InstantaleSaveEditor
         }
         private void AddPerTurn()
         {
-            using var d = new EffectEditDialog(I18n.T("effect.addTitle"), null);
+            using var d = new EffectEditDialog(I18n.T("effect.addTitle"), null, _forEnemy);
             if (d.ShowDialog(this) == DialogResult.OK) { _perTurn.Add(d.ResultNode); RefreshPerTurn(); }
         }
         private void EditPerTurn()
         {
             int i = _perTurnList.SelectedIndex; if (i < 0 || i >= _perTurn.Count) return;
-            using var d = new EffectEditDialog(I18n.T("effect.editTitle"), _perTurn[i] as JsonObject);
+            using var d = new EffectEditDialog(I18n.T("effect.editTitle"), _perTurn[i] as JsonObject, _forEnemy);
             if (d.ShowDialog(this) == DialogResult.OK) { _perTurn[i] = d.ResultNode; RefreshPerTurn(); }
         }
         private void DeletePerTurn()
@@ -420,14 +437,36 @@ namespace InstantaleSaveEditor
             }
         }
 
+        // セーブのルート（ワールドの言語を読む）。未設定なら skills 辞書が属する文書のルートを使う。
+        public Func<JsonObject> SaveRootProvider { get; set; }
+        private JsonObject Root() => SaveRootProvider?.Invoke() ?? _skills?.Root as JsonObject;
+
+        // この skills 辞書が主人公（player_data）のものか。主人公のスキルは実データで全件 usefulness を持つ。
+        private bool IsPlayerSkills()
+            => _skills?.Parent is JsonObject owner && owner.Parent is JsonObject
+               && owner.GetPropertyName() == "player_data";
+
+        // スキルに usefulness を書くか。主人公のスキルは常に書く（新規追加で入れた値を捨てない・
+        // 以前の版で usefulness 無しに足されたスキルも再編集で直せる）。それ以外（NPC）は既存のスキルなら
+        // 元から持つ場合だけ、新規なら同じ辞書のスキルが持つ場合だけ（実データの NPC スキルは持たないため、
+        // NPC のスキルに勝手に足さない）。
+        internal static bool UsesUsefulness(JsonObject skills, JsonObject src, bool isPlayer)
+        {
+            if (isPlayer) return true;
+            if (src != null) return src.ContainsKey("usefulness");
+            return skills != null && skills.Any(kv => kv.Value is JsonObject o && o.ContainsKey("usefulness"));
+        }
+
         // 新規スキルを専用フォームで作成し、名前をキーにして辞書へ追加する（重複名は連番回避）。
         private void AddSkill()
         {
             if (_skills == null) return;
-            using var d = new SkillEditDialog(I18n.T("skill.addTitle"), null);
+            using var d = new SkillEditDialog(I18n.T("skill.addTitle"), null, UsesUsefulness(_skills, null, IsPlayerSkills()));
             if (d.ShowDialog(FindForm()) != DialogResult.OK) return;
-            string baseName = J.Str(d.ResultNode, "name", I18n.T("player.newSkill"));
-            if (string.IsNullOrEmpty(baseName)) baseName = I18n.T("player.newSkill");
+            // 名前が空なら既定の名前。スキル名はゲームデータなので、表示言語ではなくワールドの言語で書く。
+            string defName = GameText.NewSkillName(GameText.LanguageOf(Root()));
+            string baseName = J.Str(d.ResultNode, "name", defName);
+            if (string.IsNullOrEmpty(baseName)) baseName = defName;
             string key = baseName;
             for (int n = 2; _skills.ContainsKey(key); n++) key = baseName + n;
             d.ResultNode["name"] = key;   // キーと name を一致させる
@@ -442,7 +481,7 @@ namespace InstantaleSaveEditor
             if (_skills == null || i < 0 || i >= _keys.Count) return;
             string key = _keys[i];
             if (_skills[key] is not JsonObject cur) return;
-            using var d = new SkillEditDialog(I18n.T("skill.editTitle"), cur);
+            using var d = new SkillEditDialog(I18n.T("skill.editTitle"), cur, UsesUsefulness(_skills, cur, IsPlayerSkills()));
             if (d.ShowDialog(FindForm()) != DialogResult.OK) return;
             string newKey = J.Str(d.ResultNode, "name", key);
             if (string.IsNullOrEmpty(newKey) || (newKey != key && _skills.ContainsKey(newKey))) newKey = key;
